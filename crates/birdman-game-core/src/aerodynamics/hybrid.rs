@@ -335,13 +335,14 @@ impl<'a> HybridAerodynamicLoad<'a> {
                     surface: geometry.role(),
                     index,
                 };
-                let (actual, proxy_height) =
+                let actual =
                     self.proxy_velocity(state, datum_velocity, datum_wind, *proxy, site)?;
-                let surface_effect = GroundEffect::from_height_above_surface(
-                    proxy_height,
-                    geometry.projected_span_m(),
-                )
-                .map_err(|cause| HybridError::new(site, cause))?;
+                // Every proxy shares the one surface-effect factor derived
+                // at the main wing's representative point with the table's
+                // span. A proxy's own height and surface span do not derive
+                // a separate factor; the height difference between the tail
+                // and the main wing is a second-order effect the model
+                // discards by design.
                 let (increment, tail_actual, induced_increment, proxy_limits) = proxy_increment(
                     *proxy,
                     actual,
@@ -356,7 +357,7 @@ impl<'a> HybridAerodynamicLoad<'a> {
                     surface
                         .tail_aerodynamics()
                         .map(|coefficients| (coefficients, geometry.aspect_ratio())),
-                    surface_effect,
+                    ground_effect,
                 )
                 .map_err(|error| error.at_site(site))?;
                 limits = limits.union(proxy_limits);
@@ -420,8 +421,8 @@ impl<'a> HybridAerodynamicLoad<'a> {
         })
     }
 
-    /// Returns the proxy point's body velocity and its height above the water
-    /// plane `D = 0`, both sampled at the same world position.
+    /// Returns the proxy point's body velocity, with the wind sampled at the
+    /// proxy point's world position.
     fn proxy_velocity(
         &self,
         state: &FlightState,
@@ -429,14 +430,13 @@ impl<'a> HybridAerodynamicLoad<'a> {
         datum_wind: NedVector,
         proxy: HybridProxy,
         site: HybridSite,
-    ) -> Result<(BodyVector, f64), HybridError> {
+    ) -> Result<BodyVector, HybridError> {
         let evaluate = || {
             let [point_x, point_y, point_z] = proxy.point().components();
             let radius = BodyVector::try_new(point_x, point_y, point_z).map_err(map_math_error)?;
             let position = state
                 .point_position_ned(proxy.point())
                 .map_err(map_math_error)?;
-            let height = -position.components()[2];
             let wind = self
                 .wind_field
                 .velocity_at(position)
@@ -452,7 +452,6 @@ impl<'a> HybridAerodynamicLoad<'a> {
             datum_velocity
                 .plus(rate_velocity)
                 .and_then(|velocity| velocity.minus(wind_difference))
-                .map(|velocity| (velocity, height))
                 .map_err(map_math_error)
         };
         evaluate().map_err(|cause| HybridError::new(site, cause))

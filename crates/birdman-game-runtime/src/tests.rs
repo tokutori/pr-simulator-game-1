@@ -2584,7 +2584,10 @@ fn saved_result_owns_transaction_and_scopes_notifications_to_its_record() {
         let briefing = structure(briefing);
         activate(&mut runtime, &briefing, SessionCommand::StartCountdown {});
         let mut next_result = None;
-        for frame in 0..=320 {
+        // The bound covers the countdown and the full retry flight at this
+        // frame step; the loop exits on Result, so its size is a patience
+        // bound, not a flight-duration assertion.
+        for frame in 0..=2000 {
             let output = runtime
                 .observe_test(ApplicationInput::Frame {
                     display_resource_id: None,

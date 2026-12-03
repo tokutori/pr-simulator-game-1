@@ -293,8 +293,9 @@ impl ApplicationSession {
         let state = self.session.snapshot().tail_flight_state()?;
         let definition = self.aircraft.as_ref().ok()?.definition();
         let surfaces = definition.surfaces().ok()?;
+        let height_levels = definition.height_levels().ok()?;
         let prepared = self.prepared.as_ref()?;
-        let loads = prepared.loads(definition, &surfaces).ok()?;
+        let loads = prepared.loads(definition, &surfaces, &height_levels).ok()?;
         loads
             .evaluate_hybrid(&state.flight_state(), state.incidence())
             .ok()
@@ -748,11 +749,14 @@ impl ApplicationSession {
         let surfaces = definition
             .surfaces()
             .map_err(|_| GameSessionError::InvalidTransition)?;
+        let height_levels = definition
+            .height_levels()
+            .map_err(|_| GameSessionError::InvalidTransition)?;
         let prepared = self
             .prepared
             .as_mut()
             .ok_or(GameSessionError::InvalidTransition)?;
-        let loads = prepared.loads(definition, &surfaces)?;
+        let loads = prepared.loads(definition, &surfaces, &height_levels)?;
         let result = prepared.advance(&mut self.session, definition, input, &loads);
         self.synchronize_flight_driver(previous);
         result
@@ -956,8 +960,11 @@ fn build_demo_record(
     let surfaces = aircraft.definition().surfaces().map_err(|cause| {
         ApplicationError::Preparation(crate::HybridSessionPreparationError::Aircraft(cause))
     })?;
+    let height_levels = aircraft.definition().height_levels().map_err(|cause| {
+        ApplicationError::Preparation(crate::HybridSessionPreparationError::Aircraft(cause))
+    })?;
     let loads = prepared
-        .loads(aircraft.definition(), &surfaces)
+        .loads(aircraft.definition(), &surfaces, &height_levels)
         .map_err(ApplicationError::Session)?;
     for tick in 0..DEMO_RECORD_GENERATION_MAX_TICKS {
         let input = demo_flight_input(tick as f64 / f64::from(birdman_game_core::PHYSICS_HZ))?;

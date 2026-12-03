@@ -84,6 +84,7 @@ fn valid_document() -> AircraftDocument {
                 })
                 .to_vec(),
             height_levels: Vec::new(),
+            ground_effect_floor: None,
         },
         structure: AircraftStructureDocument {
             main_beam_endpoints_frd_m: [[0.0; 3], [-2.0, 0.0, 0.0]],
@@ -534,6 +535,71 @@ fn member_schema_requires_declared_fields_and_rejects_unknown_nested_fields() {
         assert!(AircraftDocument::decode_json(&serde_json::to_vec(&unknown).unwrap()).is_err());
     }
 }
+#[test]
+fn ground_effect_floor_is_optional_bounded_and_roundtrips() {
+    // Absent floor: the document validates and decodes as None.
+    let mut document = valid_document();
+    assert_eq!(document.polar.ground_effect_floor, None);
+    assert!(document.validate().is_ok());
+    let encoded = serde_json::to_vec(&document).unwrap();
+    let decoded = AircraftDocument::decode_json(&encoded).unwrap();
+    assert_eq!(decoded.polar.ground_effect_floor, None);
+    // A floor inside [0, 1) validates and survives the roundtrip.
+    document.polar.ground_effect_floor = Some(0.23);
+    assert!(document.validate().is_ok());
+    let encoded = serde_json::to_vec(&document).unwrap();
+    let decoded = AircraftDocument::decode_json(&encoded).unwrap();
+    assert_eq!(decoded.polar.ground_effect_floor, Some(0.23));
+    // Floors at or beyond one and negative floors are semantic issues at
+    // the field's own path.
+    for floor in [1.0, 1.5, -0.1] {
+        document.polar.ground_effect_floor = Some(floor);
+        let Err(AircraftFormatError::Validation(issues)) = document.validate() else {
+            panic!("expected semantic issues for floor {floor}");
+        };
+        assert!(
+            issues.iter().any(|issue| {
+                issue.code == AircraftValidationCode::Polar
+                    && issue.path == "/polar/ground_effect_floor"
+            }),
+            "missing floor issue for {floor}"
+        );
+    }
+}
+
+#[test]
+fn height_level_rows_failing_continuation_are_rejected_at_validation() {
+    // A level whose last row zeroes the induced drag while its neighbour
+    // keeps a nonzero value passes every per-field check, but the core
+    // continuation rules reject the table. Validation must reject the
+    // document here, not leave the failure to content preparation.
+    let mut document = valid_document();
+    let mut level_rows = document.polar.rows.clone();
+    level_rows[1].induced_drag = 0.0;
+    document.polar.height_levels = vec![AircraftPolarHeightLevelDocument {
+        height_ratio: 0.1,
+        rows: level_rows,
+    }];
+    let Err(AircraftFormatError::Validation(issues)) = document.validate() else {
+        panic!("expected the coupled polar issue");
+    };
+    assert!(
+        issues
+            .iter()
+            .any(|issue| { issue.code == AircraftValidationCode::Polar && issue.path == "/polar" }),
+        "missing coupled /polar issue"
+    );
+    let encoded = serde_json::to_vec(&document).unwrap();
+    assert!(AircraftDocument::decode_json(&encoded).is_err());
+    // The same level with well-formed rows validates.
+    let mut document = valid_document();
+    document.polar.height_levels = vec![AircraftPolarHeightLevelDocument {
+        height_ratio: 0.1,
+        rows: document.polar.rows.clone(),
+    }];
+    assert!(document.validate().is_ok());
+}
+
 #[test]
 fn core_height_level_rows_convert_every_level() {
     let mut document = valid_document();

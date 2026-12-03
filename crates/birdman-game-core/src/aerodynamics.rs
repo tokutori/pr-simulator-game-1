@@ -168,29 +168,72 @@ impl ElementReference {
 /// Flight). The factor is zero at the surface and approaches one with height.
 /// Only induced drag is scaled; lift and moment coefficients carry no height
 /// dependence in this model.
+///
+/// A derivation may apply a floor owned by the aircraft data: the effective
+/// factor is `floor + (1 - floor) * phi`, so the factor equals the floor at
+/// the surface and approaches one with height. A floor of zero reproduces
+/// the unfloored relation. The value carries the height ratio `h / b` of its
+/// derivation point alongside the factor, so height-dependent coefficient
+/// tables consume the ratio directly instead of recovering it from the
+/// factor; with a floor applied the factor no longer determines the ratio.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(verus_only, vstd::prelude::verus_verify)]
 pub struct GroundEffect {
     factor: f64,
+    height_ratio: f64,
 }
 
 impl GroundEffect {
     /// The free-air factor, one, outside the surface-effect region.
-    pub const FREE_AIR: Self = Self { factor: 1.0 };
+    pub const FREE_AIR: Self = Self {
+        factor: 1.0,
+        height_ratio: f64::INFINITY,
+    };
 
     /// Computes the factor for a surface at a height above a flat surface.
     ///
     /// A negative height clamps to the surface, where the factor is zero.
     pub fn from_height_above_surface(height_m: f64, span_m: f64) -> Result<Self, AeroError> {
+        Self::derive(height_m, span_m, 0.0)
+    }
+
+    /// Computes the factor with a floor on the induced-drag multiplier.
+    ///
+    /// The floor is an aircraft-data parameter of the polar's surface-effect
+    /// definition and must lie in `[0, 1)`; a floor of zero is the unfloored
+    /// relation of [`GroundEffect::from_height_above_surface`]. An invalid
+    /// floor is rejected as [`AeroError::InvalidPolarTable`], the same
+    /// rejection as an invalid polar definition.
+    pub fn from_height_above_surface_with_floor(
+        height_m: f64,
+        span_m: f64,
+        floor: f64,
+    ) -> Result<Self, AeroError> {
+        if !floor.is_finite() {
+            return Err(AeroError::NonFinite);
+        }
+        if !(0.0..1.0).contains(&floor) {
+            return Err(AeroError::InvalidPolarTable);
+        }
+        Self::derive(height_m, span_m, floor)
+    }
+
+    fn derive(height_m: f64, span_m: f64, floor: f64) -> Result<Self, AeroError> {
         if !height_m.is_finite() {
             return Err(AeroError::NonFinite);
         }
         if !span_m.is_finite() || span_m <= 0.0 {
             return Err(AeroError::InvalidReferenceGeometry);
         }
-        let scaled = 16.0 * (height_m.max(0.0) / span_m);
-        let factor = 1.0 - 1.0 / (1.0 + scaled * scaled);
-        Ok(Self { factor })
+        let height_ratio = height_m.max(0.0) / span_m;
+        let scaled = 16.0 * height_ratio;
+        // The unfloored relation keeps its established arithmetic form, so a
+        // floor of zero reproduces the previous factor bit for bit.
+        let unfloored = 1.0 - 1.0 / (1.0 + scaled * scaled);
+        Ok(Self {
+            factor: floor + (1.0 - floor) * unfloored,
+            height_ratio,
+        })
     }
 
     /// Returns the induced-drag multiplier in `[0, 1]`.
@@ -198,14 +241,10 @@ impl GroundEffect {
         self.factor
     }
 
-    /// Returns the height ratio (h / b) implied by the factor, recovered by
-    /// inverting the Wieselsberger relation; infinite in free air.
-    pub fn height_ratio(self) -> f64 {
-        if self.factor >= 1.0 {
-            f64::INFINITY
-        } else {
-            libm::sqrt(self.factor / (1.0 - self.factor)) / 16.0
-        }
+    /// Returns the height ratio (h / b) of the derivation point, carried
+    /// from the derivation itself; infinite in free air.
+    pub const fn height_ratio(self) -> f64 {
+        self.height_ratio
     }
 }
 

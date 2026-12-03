@@ -244,9 +244,12 @@ impl AircraftDefinition {
     }
 
     /// Borrows the complete-aircraft static table with geometry-derived reference dimensions.
+    ///
+    /// The table carries the document's surface-effect floor when the
+    /// document declares one; without a declaration the floor is zero.
     pub fn polar(&self) -> Result<StaticPolar<'_>, AircraftDefinitionError> {
         let source = &self.document.polar;
-        StaticPolar::try_new(
+        let polar = StaticPolar::try_new(
             &self.rows,
             self.reference,
             BodyPoint::try_new(
@@ -271,7 +274,13 @@ impl AircraftDefinition {
             )
             .map_err(AircraftDefinitionError::Aerodynamics)?,
         )
-        .map_err(AircraftDefinitionError::Aerodynamics)
+        .map_err(AircraftDefinitionError::Aerodynamics)?;
+        match source.ground_effect_floor {
+            Some(floor) => polar
+                .with_ground_effect_floor(floor)
+                .map_err(AircraftDefinitionError::Aerodynamics),
+            None => Ok(polar),
+        }
     }
     /// Builds the height-level handles borrowing the prepared level rows.
     pub fn height_levels(

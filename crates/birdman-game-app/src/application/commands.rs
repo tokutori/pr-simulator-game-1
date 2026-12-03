@@ -191,10 +191,14 @@ impl PreparedFlight {
         &self,
         definition: &'a birdman_game_content::AircraftDefinition,
         surfaces: &'a [birdman_game_core::HybridSurface<'a>],
+        height_levels: &'a [birdman_game_core::StaticPolarHeightLevel<'a>],
     ) -> Result<birdman_game_core::HybridAerodynamicLoad<'a>, GameSessionError> {
+        // The flight load uses the same table as session preparation,
+        // height levels attached: a levels aircraft flies on its slices on
+        // every path that builds the load.
         let model = birdman_game_core::HybridModel::try_new(
             definition
-                .polar()
+                .polar_with_levels(height_levels)
                 .map_err(|_| GameSessionError::InvalidTransition)?,
             surfaces,
         )

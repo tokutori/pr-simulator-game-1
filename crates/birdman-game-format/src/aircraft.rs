@@ -5,7 +5,7 @@ use birdman_game_core::{
     AeroError, AircraftModel, BodyPoint, DynamicsError, ElementReference, Gravity, GroundEffect,
     HybridError, HybridSection, HybridSurfaceGeometry, HybridSurfaceRole, InertiaTensor, MathError,
     PlanformSymmetry, PolarAnalysisMethod, PolarMomentAxes, StaticPolar, StaticPolarCoefficients,
-    StaticPolarMetadata, StaticPolarRow, SteadyGlideConditions,
+    StaticPolarHeightLevel, StaticPolarMetadata, StaticPolarRow, SteadyGlideConditions,
 };
 use serde::{Deserialize, Serialize};
 
@@ -269,6 +269,13 @@ pub struct AircraftPolarDocument {
     /// Empty when the table carries no height dependence.
     #[serde(default)]
     pub height_levels: Vec<AircraftPolarHeightLevelDocument>,
+    /// Optional floor of the surface-effect factor, in `[0, 1)`: the factor
+    /// keeps this fraction of the free-air induced drag at the surface.
+    /// Absent means no floor, so the factor reaches zero at the surface.
+    /// Tables with height levels carry the surface effect in their slices
+    /// and do not apply a factor, so the floor has no effect there.
+    #[serde(default)]
+    pub ground_effect_floor: Option<f64>,
 }
 
 /// One cockpit shell station, ordered from nose to aft.
@@ -595,7 +602,7 @@ impl AircraftDocument {
             geometry.projected_mac_m(),
         )
         .map_err(AircraftFormatError::Aerodynamics)?;
-        StaticPolar::try_new(
+        let polar = StaticPolar::try_new(
             &rows,
             reference,
             body_point(self.polar.reference_point_frd_m)?,
@@ -616,6 +623,26 @@ impl AircraftDocument {
             .map_err(AircraftFormatError::Aerodynamics)?,
         )
         .map_err(AircraftFormatError::Aerodynamics)?;
+        // The height levels and the surface-effect floor belong to the same
+        // cross-field check: content preparation constructs them from the
+        // document, so a document accepted here must construct them there
+        // too. Building them now rejects level rows that fail the core
+        // continuation rules at validation time instead of at preparation.
+        let level_rows = self.polar.core_height_level_rows()?;
+        let levels = level_rows
+            .iter()
+            .zip(&self.polar.height_levels)
+            .map(|(rows, level)| StaticPolarHeightLevel::try_new(level.height_ratio, rows))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(AircraftFormatError::Aerodynamics)?;
+        let polar = polar
+            .with_height_levels(&levels)
+            .map_err(AircraftFormatError::Aerodynamics)?;
+        if let Some(floor) = self.polar.ground_effect_floor {
+            polar
+                .with_ground_effect_floor(floor)
+                .map_err(AircraftFormatError::Aerodynamics)?;
+        }
         Ok(())
     }
 }
