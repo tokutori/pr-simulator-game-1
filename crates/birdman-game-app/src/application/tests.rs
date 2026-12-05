@@ -137,11 +137,12 @@ fn deforming_sealed_configuration_rejects_a_fixed_shape_tick() {
     launch(&mut application);
     let definition = application.aircraft.as_ref().unwrap().definition();
     let surfaces = definition.surfaces().unwrap();
+    let height_levels = definition.height_levels().unwrap();
     let loads = application
         .prepared
         .as_ref()
         .unwrap()
-        .loads(definition, &surfaces)
+        .loads(definition, &surfaces, &height_levels)
         .unwrap();
     assert!(matches!(
         application.session.advance_tail_flight_tick(
@@ -1714,7 +1715,7 @@ fn manually_paused_replay_does_not_resume_on_availability_recovery() {
 #[test]
 fn aerodynamic_limits_follow_the_latest_published_state() {
     // Outside a live flight there is no published state to evaluate.
-    let mut application = ApplicationSession::new(ControlMode::Manual, 3, 42);
+    let mut application = ApplicationSession::new(ControlMode::Manual, 42);
     assert_eq!(application.aerodynamic_limits(), None);
     execute(&mut application, SessionCommand::OpenSetup {});
     execute(
@@ -1731,6 +1732,7 @@ fn aerodynamic_limits_follow_the_latest_published_state() {
     let selected = crate::SelectedAircraft::bundled().unwrap();
     let definition = selected.definition();
     let surfaces = definition.surfaces().unwrap();
+    let height_levels = definition.height_levels().unwrap();
     let expected = |application: &ApplicationSession| {
         let state = application
             .core_session()
@@ -1738,7 +1740,9 @@ fn aerodynamic_limits_follow_the_latest_published_state() {
             .tail_flight_state()
             .unwrap();
         let prepared = application.prepared().unwrap();
-        let loads = prepared.loads(definition, &surfaces).unwrap();
+        let loads = prepared
+            .loads(definition, &surfaces, &height_levels)
+            .unwrap();
         loads
             .evaluate_hybrid(&state.flight_state(), state.incidence())
             .unwrap()
@@ -1759,11 +1763,21 @@ fn aerodynamic_limits_follow_the_latest_published_state() {
             Some(expected(&application))
         );
     }
-    application.advance_tail_flight_tick(neutral()).unwrap();
-    // The maximum of three ticks finalizes the flight; the live value ends.
-    assert_eq!(
-        application.core_session().snapshot().phase(),
-        SessionPhase::Result
-    );
+    // The accessor tracks the published state until the flight finalizes;
+    // the live value ends with the flight. The tick count to finalization
+    // belongs to the flight, not to this contract, so it is bounded generously.
+    let mut finalized = false;
+    for _ in 0..6_000 {
+        application.advance_tail_flight_tick(neutral()).unwrap();
+        if application.core_session().snapshot().phase() == SessionPhase::Result {
+            finalized = true;
+            break;
+        }
+        assert_eq!(
+            application.aerodynamic_limits(),
+            Some(expected(&application))
+        );
+    }
+    assert!(finalized, "the flight did not finalize within the bound");
     assert_eq!(application.aerodynamic_limits(), None);
 }

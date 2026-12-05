@@ -400,6 +400,18 @@ fn collect_structure_issues(
 
 fn collect_polar_issues(polar: &AircraftPolarDocument, issues: &mut Vec<AircraftValidationIssue>) {
     use AircraftValidationCode::Polar as C;
+    if let Some(floor) = polar.ground_effect_floor {
+        number(issues, C, "/polar/ground_effect_floor", floor, 0.0, false);
+        if floor.is_finite() && floor >= 1.0 {
+            issue(
+                issues,
+                C,
+                "/polar/ground_effect_floor",
+                floor,
+                "finite floor in [0, 1)",
+            );
+        }
+    }
     for (axis, value) in polar.reference_point_frd_m.iter().enumerate() {
         number(
             issues,

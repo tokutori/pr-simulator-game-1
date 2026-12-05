@@ -697,18 +697,13 @@ fn tail_actual_loads_at_uniform_reference_are_distinct_from_zero_increment() {
         .unwrap();
     assert_eq!(evaluation.increment(), Wrench::zero());
     let [horizontal, vertical] = evaluation.tail_wrenches().map(Option::unwrap);
-    // Datum height 0.5 m: horizontal strips sit 0.5 m over span 2 m; the fin
-    // strips sit 0.75 m and 0.25 m over span 1 m and average.
-    let horizontal_ground = GroundEffect::from_height_above_surface(0.5, 2.0)
+    // One factor serves every surface: the main wing's representative point
+    // sits at the datum height 0.5 m over the table span 4 m. The tail and
+    // fin no longer derive factors from their own heights and spans.
+    let horizontal_ground = GroundEffect::from_height_above_surface(0.5, 4.0)
         .unwrap()
         .factor();
-    let vertical_ground = 0.5
-        * (GroundEffect::from_height_above_surface(0.75, 1.0)
-            .unwrap()
-            .factor()
-            + GroundEffect::from_height_above_surface(0.25, 1.0)
-                .unwrap()
-                .factor());
+    let vertical_ground = horizontal_ground;
     let horizontal_cl = 0.4 - (4.0 * core::f64::consts::PI / 3.0) * 0.02;
     let horizontal_cd = 0.00385
         + horizontal_ground * horizontal_cl * horizontal_cl / (core::f64::consts::PI * 4.0 * 0.7);
@@ -830,9 +825,11 @@ fn tail_drag_survives_opposite_lift_and_uniform_strip_splitting() {
     let speed = libm::sqrt(100.25);
     let angle = libm::atan2(0.5, 10.0);
     let cl = slope * angle;
-    // Both strips sit 0.125 m above the surface over span 2 m: factor 1/2.
-    let ground = GroundEffect::from_height_above_surface(0.125, 2.0).unwrap();
-    assert_eq!(ground.factor(), 0.5);
+    // The isolated model has no main wing, so the shared factor comes from
+    // the datum origin: 0.125 m over the table span 4 m gives factor 0.2.
+    // The tail's own span 2 m no longer derives a separate factor.
+    let ground = GroundEffect::from_height_above_surface(0.125, 4.0).unwrap();
+    near(ground.factor(), 0.2, 1.0e-15);
     let induced =
         ground.factor() * cl * cl / (core::f64::consts::PI * geometry.aspect_ratio() * 0.7);
     let pressure_area = 0.5 * 1.2 * speed * speed * geometry.projected_area_m2();
@@ -998,18 +995,13 @@ fn tail_pitch_and_fin_yaw_damping_converge_to_independent_small_disturbance_orac
     let fixture = Fixture::new(4);
     let tail_slope = 4.0 * core::f64::consts::PI / 3.0;
     let fin_slope = core::f64::consts::PI;
-    // Datum height 0.5 m (isolated_increment): tail strips share one factor;
-    // fin strips sit 0.75 m and 0.25 m over span 1 m and average.
-    let tail_ground = GroundEffect::from_height_above_surface(0.5, 2.0)
+    // Datum height 0.5 m (isolated_increment): an isolated model has no
+    // main wing, so the shared factor comes from the datum origin over the
+    // table span 4 m, for the tail and the fin alike.
+    let tail_ground = GroundEffect::from_height_above_surface(0.5, 4.0)
         .unwrap()
         .factor();
-    let fin_ground = 0.5
-        * (GroundEffect::from_height_above_surface(0.75, 1.0)
-            .unwrap()
-            .factor()
-            + GroundEffect::from_height_above_surface(0.25, 1.0)
-                .unwrap()
-                .factor());
+    let fin_ground = tail_ground;
     for (surface, component, slope, aspect_ratio, lever, area, rate_scale, normalization, ground) in [
         (
             1,
@@ -1095,13 +1087,11 @@ fn fin_beta_restoration_and_physical_tail_incidence_have_independent_signs() {
         let yaw = positive.moment_about_datum_newton_meters().components()[2];
         assert!(side < 0.0 && yaw > 0.0);
         let slope = core::f64::consts::PI;
-        let fin_ground = 0.5
-            * (GroundEffect::from_height_above_surface(0.75, 1.0)
-                .unwrap()
-                .factor()
-                + GroundEffect::from_height_above_surface(0.25, 1.0)
-                    .unwrap()
-                    .factor());
+        // The fin shares the one factor: datum height 0.5 m over the table
+        // span 4 m, as in the isolated-model derivation.
+        let fin_ground = GroundEffect::from_height_above_surface(0.5, 4.0)
+            .unwrap()
+            .factor();
         let induced = fin_ground / (core::f64::consts::PI * 2.0 * 0.7);
         let cl0 = 0.4 - slope * 0.02;
         let mean_drag = 0.00385 + induced * (cl0 * cl0 + slope * slope * width * width);

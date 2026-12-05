@@ -277,6 +277,7 @@ impl<'a> StaticPolarHeightLevel<'a> {
 pub struct StaticPolar<'a> {
     rows: &'a [StaticPolarRow],
     height_levels: &'a [StaticPolarHeightLevel<'a>],
+    ground_effect_floor: f64,
     reference: ElementReference,
     moment_point_from_datum: BodyPoint,
     moment_axes: PolarMomentAxes,
@@ -302,6 +303,7 @@ impl<'a> StaticPolar<'a> {
         continuation::validate(rows)?;
         Ok(Self {
             height_levels: &[],
+            ground_effect_floor: 0.0,
             rows,
             reference,
             moment_point_from_datum,
@@ -448,13 +450,38 @@ impl<'a> StaticPolar<'a> {
         low.interpolate(high, fraction)
     }
 
+    /// Sets the floor of the surface-effect factor this table's derivation
+    /// applies, replacing the default floor of zero.
+    ///
+    /// The floor is an aircraft-data parameter: the effective factor is
+    /// `floor + (1 - floor) * phi`, so induced drag keeps the floor fraction
+    /// of its free-air value at the surface. The floor must lie in `[0, 1)`.
+    /// It applies only to the coefficient path; a table with height levels
+    /// carries the surface effect in its slices and never applies a factor.
+    pub fn with_ground_effect_floor(mut self, floor: f64) -> Result<Self, AeroError> {
+        if !floor.is_finite() {
+            return Err(AeroError::NonFinite);
+        }
+        if !(0.0..1.0).contains(&floor) {
+            return Err(AeroError::InvalidPolarTable);
+        }
+        self.ground_effect_floor = floor;
+        Ok(self)
+    }
+
+    /// Returns the surface-effect factor floor set on this table.
+    pub const fn ground_effect_floor(self) -> f64 {
+        self.ground_effect_floor
+    }
+
     /// Computes the whole-aircraft surface-effect factor for a flight state.
     ///
     /// The height is the vertical distance from the lifting surface's
     /// representative point to the water plane `D = 0`, and the span is this
     /// table's reference span. The geometry that owns the surface supplies
     /// the representative point; every load path evaluating this table at
-    /// that point derives the factor through this one derivation.
+    /// that point derives the factor through this one derivation, with the
+    /// table's floor applied.
     pub fn ground_effect_at(
         self,
         state: &FlightState,
@@ -463,9 +490,10 @@ impl<'a> StaticPolar<'a> {
         let position = state
             .point_position_ned(reference_point)
             .map_err(map_math_error)?;
-        GroundEffect::from_height_above_surface(
+        GroundEffect::from_height_above_surface_with_floor(
             -position.components()[2],
             self.reference.span_meters,
+            self.ground_effect_floor,
         )
     }
 
@@ -500,11 +528,15 @@ impl<'a> StaticPolar<'a> {
         if alpha_rad < alpha_minimum || alpha_rad > alpha_maximum {
             limits.insert(HybridLimit::StaticAlpha);
         }
+        // The two surface-effect paths are exclusive. With height levels,
+        // the slices carry the surface effect in every column at the height
+        // ratio the supplied factor was derived at, and no factor is
+        // applied. Without levels, the factor scales the free-air induced
+        // drag. The ratio travels with the factor from its derivation
+        // point; it is never recovered from the factor, which a floor makes
+        // non-invertible.
         let table_coefficients =
             self.coefficients_at_height(alpha_rad, ground_effect.height_ratio())?;
-        // With height levels, the slices carry the surface effect in every
-        // column, so no factor is applied. Without levels, the factor keeps
-        // scaling the free-air induced drag as before.
         let induced_drag = if self.height_levels.is_empty() {
             table_coefficients.induced_drag * ground_effect.factor()
         } else {

@@ -532,16 +532,18 @@ fn ground_effect_height_comes_from_the_reference_point() {
         vector([0.0, 0.0, 0.0]),
     );
     // The datum point reproduces the datum height over the span-4 table.
-    assert_eq!(
-        table.ground_effect_at(&level, BodyPoint::origin()).unwrap(),
-        GroundEffect::from_height_above_surface(2.0, 4.0).unwrap()
-    );
+    // The factor is exact; the carried height ratio passes through the NED
+    // transform, so it is compared with a tolerance.
+    let derived = table.ground_effect_at(&level, BodyPoint::origin()).unwrap();
+    let expected = GroundEffect::from_height_above_surface(2.0, 4.0).unwrap();
+    assert_eq!(derived.factor(), expected.factor());
+    near(derived.height_ratio(), expected.height_ratio(), 1.0e-12);
     // A point 0.5 m below the datum is 1.5 m above the water plane.
     let below = BodyPoint::try_new(0.0, 0.0, 0.5).unwrap();
-    assert_eq!(
-        table.ground_effect_at(&level, below).unwrap(),
-        GroundEffect::from_height_above_surface(1.5, 4.0).unwrap()
-    );
+    let derived = table.ground_effect_at(&level, below).unwrap();
+    let expected = GroundEffect::from_height_above_surface(1.5, 4.0).unwrap();
+    assert_eq!(derived.factor(), expected.factor());
+    near(derived.height_ratio(), expected.height_ratio(), 1.0e-12);
     // Rolled 90 degrees, a point 1 m to the right sits 1 m lower.
     let half_sqrt = libm::sqrt(0.5);
     let rolled = state(
@@ -551,10 +553,82 @@ fn ground_effect_height_comes_from_the_reference_point() {
         vector([0.0, 0.0, 0.0]),
     );
     let right = BodyPoint::try_new(0.0, 1.0, 0.0).unwrap();
-    assert_eq!(
-        table.ground_effect_at(&rolled, right).unwrap(),
-        GroundEffect::from_height_above_surface(1.0, 4.0).unwrap()
+    let derived = table.ground_effect_at(&rolled, right).unwrap();
+    let expected = GroundEffect::from_height_above_surface(1.0, 4.0).unwrap();
+    assert_eq!(derived.factor(), expected.factor());
+    near(derived.height_ratio(), expected.height_ratio(), 1.0e-12);
+}
+
+#[test]
+fn ground_effect_at_applies_the_table_floor() {
+    let rows = [
+        row(0.0, [0.5, 0.02, 0.01, 0.0, 0.0, 0.0, 0.0]),
+        row(0.1, [0.6, 0.02, 0.01, 0.0, 0.0, 0.0, 0.0]),
+    ];
+    let state = state(
+        NedPoint::try_new(0.0, 0.0, -2.0).unwrap(),
+        ned([10.0, 0.0, 0.0]),
+        UnitQuaternion::IDENTITY,
+        vector([0.0, 0.0, 0.0]),
     );
+    let floored = polar(&rows, BodyPoint::origin(), PolarMomentAxes::BodyFrd)
+        .with_ground_effect_floor(0.23)
+        .unwrap();
+    assert_eq!(floored.ground_effect_floor(), 0.23);
+    assert_eq!(
+        floored
+            .ground_effect_at(&state, BodyPoint::origin())
+            .unwrap(),
+        GroundEffect::from_height_above_surface_with_floor(2.0, 4.0, 0.23).unwrap()
+    );
+    // The default table carries a floor of zero and derives the unfloored
+    // factor.
+    let plain = polar(&rows, BodyPoint::origin(), PolarMomentAxes::BodyFrd);
+    assert_eq!(plain.ground_effect_floor(), 0.0);
+    assert_eq!(
+        plain.ground_effect_at(&state, BodyPoint::origin()).unwrap(),
+        GroundEffect::from_height_above_surface(2.0, 4.0).unwrap()
+    );
+    // The builder rejects floors outside [0, 1).
+    assert_eq!(
+        plain.with_ground_effect_floor(1.0).unwrap_err(),
+        AeroError::InvalidPolarTable
+    );
+    assert_eq!(
+        plain.with_ground_effect_floor(-0.1).unwrap_err(),
+        AeroError::InvalidPolarTable
+    );
+    assert_eq!(
+        plain.with_ground_effect_floor(f64::NAN).unwrap_err(),
+        AeroError::NonFinite
+    );
+}
+
+#[test]
+fn ground_factor_stays_unapplied_to_level_slices_with_a_floor() {
+    let base_rows = [
+        row(-0.1, [0.0, 0.02, 0.03, 0.0, 0.0, 0.0, 0.0]),
+        row(0.1, [1.0, 0.02, 0.03, 0.0, 0.0, 0.0, 0.0]),
+    ];
+    let level_rows = [
+        row(-0.1, [1.0, 0.04, 0.03, 0.0, 0.0, 0.0, 0.0]),
+        row(0.1, [2.0, 0.04, 0.03, 0.0, 0.0, 0.0, 0.0]),
+    ];
+    let ground = GroundEffect::from_height_above_surface_with_floor(0.4, 4.0, 0.23).unwrap();
+    let levels = [StaticPolarHeightLevel::try_new(0.1, &level_rows).unwrap()];
+    let table = polar(&base_rows, BodyPoint::origin(), PolarMomentAxes::BodyFrd)
+        .with_height_levels(&levels)
+        .unwrap()
+        .with_ground_effect_floor(0.23)
+        .unwrap();
+    // The slice value stands with no factor applied even when the table
+    // carries a floor: the level path and the coefficient path are
+    // exclusive.
+    let evaluation = table
+        .evaluate_body_velocity(vector([10.0, 0.0, 0.0]), 1.0, ground)
+        .unwrap();
+    near(evaluation.coefficients().lift(), 1.5, 1.0e-12);
+    near(evaluation.coefficients().induced_drag(), 0.04, 1.0e-12);
 }
 
 #[test]

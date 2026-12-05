@@ -202,6 +202,111 @@ fn bundled_aircraft_prepares_its_nonrectangular_broken_dihedral_surfaces() {
 }
 
 #[test]
+fn height_levels_aircraft_prepares_trims_and_evaluates_on_its_slices() {
+    use alloc::vec;
+    use birdman_game_core::GroundEffect;
+    let mut document = AircraftDocument::decode_json(PLAYABLE_AIRCRAFT_JSON).unwrap();
+    // One slice at h/b = 0.05 whose induced drag is 60 percent of the base
+    // rows: a surface-effect slice in the float regime.
+    let level_rows = document
+        .polar
+        .rows
+        .iter()
+        .map(|row| {
+            let mut row = *row;
+            row.induced_drag *= 0.6;
+            row
+        })
+        .collect();
+    document.polar.height_levels = vec![
+        birdman_game_format::aircraft::AircraftPolarHeightLevelDocument {
+            height_ratio: 0.05,
+            rows: level_rows,
+        },
+    ];
+    let definition = AircraftDefinition::from_document(document).unwrap();
+    let height_levels = definition.height_levels().unwrap();
+    assert_eq!(height_levels.len(), 1);
+    // The document trim is a free-air point and still solves with levels
+    // attached; the surfaces and the hybrid load build from the same table.
+    let trim = definition.trim().unwrap();
+    let surfaces = definition.surfaces().unwrap();
+    let loads = birdman_game_core::HybridAerodynamicLoad::try_new(
+        birdman_game_core::HybridModel::try_new(
+            definition.polar_with_levels(&height_levels).unwrap(),
+            &surfaces,
+        )
+        .unwrap(),
+        definition.document().trim.air_density_kg_m3,
+        birdman_game_core::WindField::uniform(birdman_game_core::NedVector::zero()),
+    )
+    .unwrap();
+    let state = birdman_game_core::FlightState::try_new(
+        birdman_game_core::NedPoint::try_new(0.0, 0.0, -1.0).unwrap(),
+        birdman_game_core::NedVector::try_new(9.0, 0.0, 0.0).unwrap(),
+        birdman_game_core::UnitQuaternion::IDENTITY,
+        birdman_game_core::BodyVector::zero(),
+        trim.pilot_position_m(),
+        0.0,
+    )
+    .unwrap();
+    assert!(
+        loads
+            .evaluate_hybrid(&state, birdman_game_core::TailIncidence::neutral())
+            .is_ok()
+    );
+    // At the slice ratio the evaluation returns the slice induced drag with
+    // no factor applied, while the levels-less table scales the base value.
+    let speed = definition.document().trim.airspeed_mps;
+    let alpha = trim.alpha_rad();
+    let velocity = birdman_game_core::BodyVector::try_new(
+        speed * libm::cos(alpha),
+        0.0,
+        speed * libm::sin(alpha),
+    )
+    .unwrap();
+    let ground = GroundEffect::from_height_above_surface(0.05 * 4.0, 4.0).unwrap();
+    let density = definition.document().trim.air_density_kg_m3;
+    let with_levels = definition
+        .polar_with_levels(&height_levels)
+        .unwrap()
+        .evaluate_body_velocity(velocity, density, ground)
+        .unwrap();
+    let base = definition
+        .polar()
+        .unwrap()
+        .coefficients_at(alpha)
+        .unwrap()
+        .induced_drag();
+    assert!((with_levels.coefficients().induced_drag() - 0.6 * base).abs() < 1.0e-12);
+    let without_levels = definition
+        .polar()
+        .unwrap()
+        .evaluate_body_velocity(velocity, density, ground)
+        .unwrap();
+    assert!(
+        (without_levels.coefficients().induced_drag() - base * ground.factor()).abs() < 1.0e-12
+    );
+}
+
+#[test]
+fn ground_effect_floor_reaches_the_prepared_polar() {
+    let mut document = AircraftDocument::decode_json(PLAYABLE_AIRCRAFT_JSON).unwrap();
+    document.polar.ground_effect_floor = Some(0.23);
+    let definition = AircraftDefinition::from_document(document).unwrap();
+    assert_eq!(definition.polar().unwrap().ground_effect_floor(), 0.23);
+    // The bundled document declares no floor and keeps the default zero.
+    assert_eq!(
+        playable_aircraft()
+            .unwrap()
+            .polar()
+            .unwrap()
+            .ground_effect_floor(),
+        0.0
+    );
+}
+
+#[test]
 fn source_roles_and_partitions_determine_canonical_surface_views() {
     let mut document = AircraftDocument::decode_json(PLAYABLE_AIRCRAFT_JSON).unwrap();
     document.surfaces.swap(0, 2);
