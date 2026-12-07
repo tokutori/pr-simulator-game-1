@@ -206,6 +206,18 @@ pub enum AircraftPolarMethod {
     SoftwareFixture,
 }
 
+impl AircraftPolarMethod {
+    /// Returns the corresponding validated table source classification.
+    pub const fn core_method(self) -> PolarAnalysisMethod {
+        match self {
+            Self::VortexLattice => PolarAnalysisMethod::VortexLattice,
+            Self::LiftingLine => PolarAnalysisMethod::LiftingLine,
+            Self::Panel => PolarAnalysisMethod::Panel,
+            Self::SoftwareFixture => PolarAnalysisMethod::SoftwareFixture,
+        }
+    }
+}
+
 /// Moment-axis convention at the fixed polar reference point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -215,6 +227,16 @@ pub enum AircraftPolarAxes {
     BodyFrd,
     /// Wind axes evaluated at zero sideslip.
     WindAtBetaZero,
+}
+
+impl AircraftPolarAxes {
+    /// Returns the corresponding validated moment-axis convention.
+    pub const fn core_axes(self) -> PolarMomentAxes {
+        match self {
+            Self::BodyFrd => PolarMomentAxes::BodyFrd,
+            Self::WindAtBetaZero => PolarMomentAxes::WindAtBetaZero,
+        }
+    }
 }
 
 /// One full-aircraft static row, with independent piecewise-linear columns.
@@ -606,17 +628,9 @@ impl AircraftDocument {
             &rows,
             reference,
             body_point(self.polar.reference_point_frd_m)?,
-            match self.polar.moment_axes {
-                AircraftPolarAxes::BodyFrd => PolarMomentAxes::BodyFrd,
-                AircraftPolarAxes::WindAtBetaZero => PolarMomentAxes::WindAtBetaZero,
-            },
+            self.polar.moment_axes.core_axes(),
             StaticPolarMetadata::try_new(
-                match self.polar.method {
-                    AircraftPolarMethod::VortexLattice => PolarAnalysisMethod::VortexLattice,
-                    AircraftPolarMethod::LiftingLine => PolarAnalysisMethod::LiftingLine,
-                    AircraftPolarMethod::Panel => PolarAnalysisMethod::Panel,
-                    AircraftPolarMethod::SoftwareFixture => PolarAnalysisMethod::SoftwareFixture,
-                },
+                self.polar.method.core_method(),
                 &self.configuration_id,
                 self.model_version,
             )
@@ -682,60 +696,44 @@ impl AircraftSurfaceDocument {
 impl AircraftPolarDocument {
     /// Constructs the physical table rows without changing their coefficients.
     pub fn core_rows(&self) -> Result<Vec<StaticPolarRow>, AircraftFormatError> {
-        if !(2..=MAX_AIRCRAFT_POLAR_ROWS).contains(&self.rows.len()) {
-            return Err(AircraftFormatError::InvalidCount);
-        }
-        self.rows
-            .iter()
-            .map(|row| {
-                StaticPolarRow::try_new(
-                    row.alpha_rad,
-                    StaticPolarCoefficients::try_new(
-                        row.lift,
-                        row.induced_drag,
-                        row.profile_drag,
-                        row.side_force,
-                        row.roll_moment,
-                        row.pitch_moment,
-                        row.yaw_moment,
-                    )
-                    .map_err(AircraftFormatError::Aerodynamics)?,
-                )
-                .map_err(AircraftFormatError::Aerodynamics)
-            })
-            .collect()
+        core_polar_rows(&self.rows)
     }
     /// Constructs the physical rows of every height level, in level order.
     pub fn core_height_level_rows(&self) -> Result<Vec<Vec<StaticPolarRow>>, AircraftFormatError> {
         self.height_levels
             .iter()
-            .map(|level| {
-                if !(2..=MAX_AIRCRAFT_POLAR_ROWS).contains(&level.rows.len()) {
-                    return Err(AircraftFormatError::InvalidCount);
-                }
-                level
-                    .rows
-                    .iter()
-                    .map(|row| {
-                        StaticPolarRow::try_new(
-                            row.alpha_rad,
-                            StaticPolarCoefficients::try_new(
-                                row.lift,
-                                row.induced_drag,
-                                row.profile_drag,
-                                row.side_force,
-                                row.roll_moment,
-                                row.pitch_moment,
-                                row.yaw_moment,
-                            )
-                            .map_err(AircraftFormatError::Aerodynamics)?,
-                        )
-                        .map_err(AircraftFormatError::Aerodynamics)
-                    })
-                    .collect()
-            })
+            .map(|level| core_polar_rows(&level.rows))
             .collect()
     }
+}
+
+/// Constructs the physical rows of one table slice: the base table and
+/// every height level convert through this single path, so a conversion
+/// rule added for one slice cannot leave the other behind.
+fn core_polar_rows(
+    rows: &[AircraftPolarRowDocument],
+) -> Result<Vec<StaticPolarRow>, AircraftFormatError> {
+    if !(2..=MAX_AIRCRAFT_POLAR_ROWS).contains(&rows.len()) {
+        return Err(AircraftFormatError::InvalidCount);
+    }
+    rows.iter()
+        .map(|row| {
+            StaticPolarRow::try_new(
+                row.alpha_rad,
+                StaticPolarCoefficients::try_new(
+                    row.lift,
+                    row.induced_drag,
+                    row.profile_drag,
+                    row.side_force,
+                    row.roll_moment,
+                    row.pitch_moment,
+                    row.yaw_moment,
+                )
+                .map_err(AircraftFormatError::Aerodynamics)?,
+            )
+            .map_err(AircraftFormatError::Aerodynamics)
+        })
+        .collect()
 }
 
 impl AircraftTrimDocument {

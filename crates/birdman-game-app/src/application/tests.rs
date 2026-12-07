@@ -168,6 +168,108 @@ fn deforming_sealed_configuration_rejects_a_fixed_shape_tick() {
 }
 
 #[test]
+fn prepared_loads_fly_a_levels_aircraft_on_its_slices() {
+    // A levels aircraft built from the bundled document: one slice at
+    // h/b = 0.05 whose induced drag is 60 percent of the base rows. The
+    // flight load built by PreparedFlight::loads must evaluate on that
+    // slice near the surface with no GroundEffect factor applied, and
+    // the document trim must solve on the same table.
+    let mut document = birdman_game_format::aircraft::AircraftDocument::decode_json(
+        crate::SelectedAircraft::bundled().unwrap().original(),
+    )
+    .unwrap();
+    let level_rows = document
+        .polar
+        .rows
+        .iter()
+        .map(|row| {
+            let mut row = *row;
+            row.induced_drag *= 0.6;
+            row
+        })
+        .collect();
+    document.polar.height_levels = vec![
+        birdman_game_format::aircraft::AircraftPolarHeightLevelDocument {
+            height_ratio: 0.05,
+            rows: level_rows,
+        },
+    ];
+    let definition = birdman_game_content::AircraftDefinition::from_document(document).unwrap();
+    let surfaces = definition.surfaces().unwrap();
+    let height_levels = definition.height_levels().unwrap();
+    assert_eq!(height_levels.len(), 1);
+    // Trim solves with the levels attached: trim and flight share one
+    // table, so the trim point is the state evaluated below.
+    let trim = definition.trim().unwrap();
+    let application = prepared();
+    let loads = application
+        .prepared
+        .as_ref()
+        .unwrap()
+        .loads(&definition, &surfaces, &height_levels)
+        .unwrap();
+    let speed = definition.document().trim.airspeed_mps;
+    let alpha = trim.alpha_rad();
+    let induced_at = |height_m: f64| {
+        let state = birdman_game_core::FlightState::try_new(
+            birdman_game_core::NedPoint::try_new(0.0, 0.0, -height_m).unwrap(),
+            birdman_game_core::NedVector::try_new(speed * alpha.cos(), 0.0, speed * alpha.sin())
+                .unwrap(),
+            birdman_game_core::UnitQuaternion::IDENTITY,
+            birdman_game_core::BodyVector::zero(),
+            trim.pilot_position_m(),
+            0.0,
+        )
+        .unwrap();
+        loads
+            .evaluate_hybrid(&state, birdman_game_core::TailIncidence::neutral())
+            .unwrap()
+            .drag_breakdown()
+            .induced_newtons()
+    };
+    // Free air reproduces the base table the trim was solved on; at the
+    // slice height the induced drag is the slice value, 60 percent of
+    // base, with no factor multiplied in.
+    let free_air = induced_at(100.0);
+    let at_slice = induced_at(0.5);
+    assert!(free_air > 0.0);
+    assert!(
+        (at_slice / free_air - 0.6).abs() < 1.0e-9,
+        "slice induced drag ratio {}",
+        at_slice / free_air
+    );
+    // The levels-less table at the same height would apply the
+    // Wieselsberger factor instead, a far smaller induced drag: the
+    // loads() wiring must not fall back to that path.
+    let without_levels = birdman_game_core::HybridAerodynamicLoad::try_new(
+        birdman_game_core::HybridModel::try_new(definition.polar().unwrap(), &surfaces).unwrap(),
+        definition.document().trim.air_density_kg_m3,
+        birdman_game_core::WindField::uniform(birdman_game_core::NedVector::zero()),
+    )
+    .unwrap();
+    let state = birdman_game_core::FlightState::try_new(
+        birdman_game_core::NedPoint::try_new(0.0, 0.0, -0.5).unwrap(),
+        birdman_game_core::NedVector::try_new(speed * alpha.cos(), 0.0, speed * alpha.sin())
+            .unwrap(),
+        birdman_game_core::UnitQuaternion::IDENTITY,
+        birdman_game_core::BodyVector::zero(),
+        trim.pilot_position_m(),
+        0.0,
+    )
+    .unwrap();
+    let factored = without_levels
+        .evaluate_hybrid(&state, birdman_game_core::TailIncidence::neutral())
+        .unwrap()
+        .drag_breakdown()
+        .induced_newtons();
+    assert!(
+        factored < 0.2 * free_air,
+        "factored induced drag ratio {}",
+        factored / free_air
+    );
+}
+
+#[test]
 fn public_defaults_and_live_selection_use_the_selected_controller_authority() {
     let mut application = ApplicationSession::default();
     assert_eq!(
