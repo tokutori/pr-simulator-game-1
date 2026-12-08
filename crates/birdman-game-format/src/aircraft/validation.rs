@@ -398,6 +398,36 @@ fn collect_structure_issues(
     }
 }
 
+/// Per-field checks of one coefficient row under `path_prefix`: the base
+/// table and every height level share this single field table, so a field
+/// rule added for one slice cannot leave the other behind.
+fn collect_polar_row_issues(
+    issues: &mut Vec<AircraftValidationIssue>,
+    path_prefix: &str,
+    row: &AircraftPolarRowDocument,
+) {
+    use AircraftValidationCode::Polar as C;
+    for (name, value, minimum) in [
+        ("alpha_rad", row.alpha_rad, f64::NEG_INFINITY),
+        ("lift", row.lift, f64::NEG_INFINITY),
+        ("induced_drag", row.induced_drag, 0.0),
+        ("profile_drag", row.profile_drag, 0.0),
+        ("side_force", row.side_force, f64::NEG_INFINITY),
+        ("roll_moment", row.roll_moment, f64::NEG_INFINITY),
+        ("pitch_moment", row.pitch_moment, f64::NEG_INFINITY),
+        ("yaw_moment", row.yaw_moment, f64::NEG_INFINITY),
+    ] {
+        number(
+            issues,
+            C,
+            &format!("{path_prefix}/{name}"),
+            value,
+            minimum,
+            false,
+        );
+    }
+}
+
 fn collect_polar_issues(polar: &AircraftPolarDocument, issues: &mut Vec<AircraftValidationIssue>) {
     use AircraftValidationCode::Polar as C;
     if let Some(floor) = polar.ground_effect_floor {
@@ -432,25 +462,7 @@ fn collect_polar_issues(polar: &AircraftPolarDocument, issues: &mut Vec<Aircraft
         );
     }
     for (index, row) in polar.rows.iter().enumerate() {
-        for (name, value, minimum) in [
-            ("alpha_rad", row.alpha_rad, f64::NEG_INFINITY),
-            ("lift", row.lift, f64::NEG_INFINITY),
-            ("induced_drag", row.induced_drag, 0.0),
-            ("profile_drag", row.profile_drag, 0.0),
-            ("side_force", row.side_force, f64::NEG_INFINITY),
-            ("roll_moment", row.roll_moment, f64::NEG_INFINITY),
-            ("pitch_moment", row.pitch_moment, f64::NEG_INFINITY),
-            ("yaw_moment", row.yaw_moment, f64::NEG_INFINITY),
-        ] {
-            number(
-                issues,
-                C,
-                &format!("/polar/rows/{index}/{name}"),
-                value,
-                minimum,
-                false,
-            );
-        }
+        collect_polar_row_issues(issues, &format!("/polar/rows/{index}"), row);
     }
     for (index, pair) in polar.rows.windows(2).enumerate() {
         if pair[0].alpha_rad.is_finite()
@@ -503,25 +515,11 @@ fn collect_polar_issues(polar: &AircraftPolarDocument, issues: &mut Vec<Aircraft
             );
         }
         for (index, row) in level.rows.iter().enumerate() {
-            for (name, value, minimum) in [
-                ("alpha_rad", row.alpha_rad, f64::NEG_INFINITY),
-                ("lift", row.lift, f64::NEG_INFINITY),
-                ("induced_drag", row.induced_drag, 0.0),
-                ("profile_drag", row.profile_drag, 0.0),
-                ("side_force", row.side_force, f64::NEG_INFINITY),
-                ("roll_moment", row.roll_moment, f64::NEG_INFINITY),
-                ("pitch_moment", row.pitch_moment, f64::NEG_INFINITY),
-                ("yaw_moment", row.yaw_moment, f64::NEG_INFINITY),
-            ] {
-                number(
-                    issues,
-                    C,
-                    &format!("/polar/height_levels/{level_index}/rows/{index}/{name}"),
-                    value,
-                    minimum,
-                    false,
-                );
-            }
+            collect_polar_row_issues(
+                issues,
+                &format!("/polar/height_levels/{level_index}/rows/{index}"),
+                row,
+            );
             if let Some(base) = polar.rows.get(index)
                 && row.alpha_rad.is_finite()
                 && base.alpha_rad.is_finite()

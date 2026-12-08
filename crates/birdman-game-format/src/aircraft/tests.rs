@@ -601,6 +601,29 @@ fn height_level_rows_failing_continuation_are_rejected_at_validation() {
 }
 
 #[test]
+fn base_rows_failing_continuation_are_rejected_at_validation() {
+    // The base-table counterpart of the height-level case above: zeroing
+    // the last row's induced drag passes every per-field check, but the
+    // core continuation rules reject the table. Validation must reject
+    // the document here, not leave the failure to content preparation.
+    let mut document = valid_document();
+    document.polar.rows[1].induced_drag = 0.0;
+    let Err(AircraftFormatError::Validation(issues)) = document.validate() else {
+        panic!("expected the coupled polar issue");
+    };
+    assert!(
+        issues
+            .iter()
+            .any(|issue| { issue.code == AircraftValidationCode::Polar && issue.path == "/polar" }),
+        "missing coupled /polar issue"
+    );
+    let encoded = serde_json::to_vec(&document).unwrap();
+    assert!(AircraftDocument::decode_json(&encoded).is_err());
+    // The same document with well-formed rows validates.
+    assert!(valid_document().validate().is_ok());
+}
+
+#[test]
 fn core_height_level_rows_convert_every_level() {
     let mut document = valid_document();
     document.polar.height_levels = vec![AircraftPolarHeightLevelDocument {

@@ -116,6 +116,10 @@ NACA式の平均線と厚みのパラメータで、面ごとに1つを指定す
 | `moment_axes` | モーメントの軸約束。`body_frd` または `wind_at_beta_zero`（横滑り0の風軸） |
 | `reference_point_frd_m` | 表のモーメントの参照点のFRD座標（m） |
 | `rows` | 行の配列。2〜128行で、`alpha_rad` は狭義増加とする。`trim.alpha_bounds_rad` の区間全体を覆うこと |
+| `height_levels` | 高度sliceの配列。省略可。最大16件で、各要素は `height_ratio` と `rows` を持つ |
+| `ground_effect_floor` | 水面効果係数の下限。省略可。$0\le f<1$ とし、省略時は0 |
+
+`height_levels` は高度依存の全機表であり、水面効果をslice補間で表す。各sliceの `height_ratio` は主翼代表点の高さと参照spanの比 $h/b$ で、$(0,1]$ の範囲で狭義増加とする。各sliceの `rows` は原表と同じ行数・同じ `alpha_rad` 節点とし、係数はその高度での全列の値である。評価はslice間を線型補間し、最下slice以下ではそのsliceの値を、最上sliceから $h/b=1$ までは原表へ補間し、それ以上では原表を用いる。`height_levels` を持つ機体はslice補間のみで水面効果を表し、水面効果係数と `ground_effect_floor` は適用しない。持たない機体は原表へ水面効果係数を適用し、`ground_effect_floor` がその下限を与える。両経路は排他である。
 
 各行の項目は次のとおりである。抗力係数2種は0以上とし、他は符号を問わない。
 

@@ -2,13 +2,12 @@ use alloc::vec::Vec;
 use birdman_game_core::{
     AeroError, AircraftModel, BodyPoint, BodyVector, ElementOrientation, ElementReference,
     HybridAnchor, HybridError, HybridModel, HybridProxy, HybridSection, HybridSurface,
-    HybridSurfaceGeometry, HybridSurfaceRole, MathError, PlanformSymmetry, PolarAnalysisMethod,
-    PolarMomentAxes, StaticPolar, StaticPolarHeightLevel, StaticPolarMetadata, StaticPolarRow,
-    SteadyGlideError, SteadyGlideTrim, TailAerodynamics, TailIncidence, WingBendingFactor,
+    HybridSurfaceGeometry, HybridSurfaceRole, MathError, PlanformSymmetry, StaticPolar,
+    StaticPolarHeightLevel, StaticPolarMetadata, StaticPolarRow, SteadyGlideError, SteadyGlideTrim,
+    TailAerodynamics, TailIncidence, WingBendingFactor,
 };
 use birdman_game_format::aircraft::{
-    AircraftDocument, AircraftFormatError, AircraftPolarAxes, AircraftPolarMethod,
-    AircraftSurfaceDocument,
+    AircraftDocument, AircraftFormatError, AircraftSurfaceDocument,
 };
 
 /// Complete source of the registered fictional glider, in body FRD coordinates and SI units.
@@ -258,17 +257,9 @@ impl AircraftDefinition {
                 source.reference_point_frd_m[2],
             )
             .map_err(AircraftDefinitionError::Math)?,
-            match source.moment_axes {
-                AircraftPolarAxes::BodyFrd => PolarMomentAxes::BodyFrd,
-                AircraftPolarAxes::WindAtBetaZero => PolarMomentAxes::WindAtBetaZero,
-            },
+            source.moment_axes.core_axes(),
             StaticPolarMetadata::try_new(
-                match source.method {
-                    AircraftPolarMethod::VortexLattice => PolarAnalysisMethod::VortexLattice,
-                    AircraftPolarMethod::LiftingLine => PolarAnalysisMethod::LiftingLine,
-                    AircraftPolarMethod::Panel => PolarAnalysisMethod::Panel,
-                    AircraftPolarMethod::SoftwareFixture => PolarAnalysisMethod::SoftwareFixture,
-                },
+                source.method.core_method(),
                 &self.document.configuration_id,
                 self.document.model_version,
             )
@@ -283,6 +274,12 @@ impl AircraftDefinition {
         }
     }
     /// Builds the height-level handles borrowing the prepared level rows.
+    ///
+    /// Format validation constructs the same handles from the document to
+    /// reject unconstructible levels at decode time, but those handles
+    /// borrow validation-time temporaries. The prepared definition owns
+    /// the level rows its handles borrow, so the pairing is rebuilt here
+    /// rather than shared across the format/content boundary.
     pub fn height_levels(
         &self,
     ) -> Result<Vec<StaticPolarHeightLevel<'_>>, AircraftDefinitionError> {
