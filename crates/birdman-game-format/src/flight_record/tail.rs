@@ -747,12 +747,8 @@ impl TailFlightRecordDocument {
             || self.header.physics_hz != birdman_game_core::PHYSICS_HZ
             || self.header.score_definition_version
                 != birdman_game_core::COURSE_DISTANCE_SCORE_VERSION
-            || !(self.header.physics_model_version == birdman_game_core::PHYSICS_MODEL_VERSION
-                || self.header.physics_model_version == 8
-                || self.header.physics_model_version == 7
-                || self.header.physics_model_version == 6
-                || self.header.physics_model_version == 5
-                || self.header.physics_model_version == 4
+            || !((4..=birdman_game_core::PHYSICS_MODEL_VERSION)
+                .contains(&self.header.physics_model_version)
                 || (self.schema_version == 6 && self.header.physics_model_version == 3))
             || matches!(
                 self.header.difficulty.information,
