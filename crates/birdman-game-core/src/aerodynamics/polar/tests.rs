@@ -632,6 +632,34 @@ fn ground_factor_stays_unapplied_to_level_slices_with_a_floor() {
 }
 
 #[test]
+fn ground_effect_derivation_applies_no_floor_to_a_levels_table() {
+    let rows = [
+        row(0.0, [0.5, 0.02, 0.01, 0.0, 0.0, 0.0, 0.0]),
+        row(0.1, [0.6, 0.02, 0.01, 0.0, 0.0, 0.0, 0.0]),
+    ];
+    let levels = [StaticPolarHeightLevel::try_new(0.1, &rows).unwrap()];
+    let state = state(
+        NedPoint::try_new(0.0, 0.0, -2.0).unwrap(),
+        ned([10.0, 0.0, 0.0]),
+        UnitQuaternion::IDENTITY,
+        vector([0.0, 0.0, 0.0]),
+    );
+    // The floor is a coefficient-path parameter. A levels table derives
+    // the unfloored factor, so the hybrid tail-strip increment that scales
+    // by the derived factor cannot reintroduce the floor into the slice
+    // path; the height ratio still travels for slice selection.
+    let table = polar(&rows, BodyPoint::origin(), PolarMomentAxes::BodyFrd)
+        .with_height_levels(&levels)
+        .unwrap()
+        .with_ground_effect_floor(0.23)
+        .unwrap();
+    assert_eq!(
+        table.ground_effect_at(&state, BodyPoint::origin()).unwrap(),
+        GroundEffect::from_height_above_surface(2.0, 4.0).unwrap()
+    );
+}
+
+#[test]
 fn ned_transform_and_uniform_velocity_shift_preserve_air_relative_load() {
     let rows = [
         row(-1.0, [0.5, 0.02, 0.03, 0.1, 0.2, -0.3, 0.4]),

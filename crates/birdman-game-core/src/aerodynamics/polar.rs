@@ -480,8 +480,14 @@ impl<'a> StaticPolar<'a> {
     /// representative point to the water plane `D = 0`, and the span is this
     /// table's reference span. The geometry that owns the surface supplies
     /// the representative point; every load path evaluating this table at
-    /// that point derives the factor through this one derivation, with the
-    /// table's floor applied.
+    /// that point derives the factor through this one derivation.
+    ///
+    /// The floor belongs to the coefficient path alone. A table with height
+    /// levels carries the surface effect in its slices, so its derivation
+    /// applies no floor: the returned factor is the unfloored relation,
+    /// which the hybrid tail-strip increment scales by, and the height
+    /// ratio selects the slice. Applying the floor here would leak the
+    /// coefficient path into the slice path through that increment.
     pub fn ground_effect_at(
         self,
         state: &FlightState,
@@ -490,10 +496,15 @@ impl<'a> StaticPolar<'a> {
         let position = state
             .point_position_ned(reference_point)
             .map_err(map_math_error)?;
+        let floor = if self.height_levels.is_empty() {
+            self.ground_effect_floor
+        } else {
+            0.0
+        };
         GroundEffect::from_height_above_surface_with_floor(
             -position.components()[2],
             self.reference.span_meters,
-            self.ground_effect_floor,
+            floor,
         )
     }
 
