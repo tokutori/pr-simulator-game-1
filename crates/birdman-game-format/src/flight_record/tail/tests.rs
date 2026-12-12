@@ -1040,7 +1040,7 @@ fn schema_eight_boundary_retains_the_right_side_tail_wrench() {
 
 #[test]
 fn previous_physics_records_remain_readable_and_current_pb_is_separate() {
-    for version in [6, 7, 8] {
+    for version in 4..birdman_game_core::PHYSICS_MODEL_VERSION {
         let mut previous = document();
         previous.header.physics_model_version = version;
         let restored =
