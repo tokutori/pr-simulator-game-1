@@ -110,6 +110,7 @@ fn pid_memory_admission_uses_the_actual_full_partial_or_zero_physical_interval()
                 euler_rad: Some([0.0; 3]),
                 airspeed_mps: sensors.telemetry.airspeed_mps,
                 datum_alpha_rad: sensors.datum_alpha_rad,
+                true_state: None,
             },
             PHYSICS_DT_SECONDS,
             aircraft.tail_actuators(),

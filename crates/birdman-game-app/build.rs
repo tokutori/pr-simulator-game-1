@@ -67,6 +67,8 @@ fn main() {
         workspace_dir.join("crates/birdman-game-app/src/controller.rs"),
         workspace_dir.join("crates/birdman-game-format/src/controller.rs"),
         workspace_dir.join("assets/controllers/default-rate-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-slew010-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-exp06-g0110-v1.json"),
         aircraft_asset,
     ];
     scenario_files.extend(rust_sources(&workspace_dir, &content_source));

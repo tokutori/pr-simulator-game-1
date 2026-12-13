@@ -68,4 +68,4 @@ pub use controller::execution::{
     ControllerExecutionFault, ControllerFault, ControllerIoObservation, ControllerIoRequest,
     SelectedControllerExecution,
 };
-pub use controller::{ControllerPreparationError, SelectedController};
+pub use controller::{ControllerPreparationError, SelectedController, bundled_controller_json};

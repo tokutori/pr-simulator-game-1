@@ -67,6 +67,7 @@ enum ConfigurationJob {
         request_id: u32,
         source: [u8; 32],
         candidate: SelectedConfiguration,
+        bundled: bool,
     },
     Delete {
         request_id: u32,
@@ -384,6 +385,57 @@ impl StorageOwner {
         })
     }
 
+    /// Selects one bundled controller document through the same persisted
+    /// storage path as a loaded file: autopilot variants are written as the
+    /// stored controller source, and the default rate controller deletes the
+    /// stored source so the bundled default applies again.
+    pub(super) fn select_bundled_controller(
+        &mut self,
+        kind: birdman_game_format::controller::BundledControllerKind,
+        request_id: u32,
+        application: &ApplicationSession,
+    ) -> Option<ApplicationRequest> {
+        use birdman_game_format::controller::BundledControllerKind;
+        let document = ConfigurationDocumentKind::Controller;
+        if self.document_slot(document).job.is_some()
+            || application.core_session().snapshot().phase() != SessionPhase::FlightSetup
+        {
+            return None;
+        }
+        if kind == BundledControllerKind::DefaultRate {
+            return self.delete_configuration(document, request_id, application);
+        }
+        let candidate = match birdman_game_app::SelectedController::from_bundled(kind) {
+            Ok(selected) => SelectedConfiguration::Controller(Box::new(selected)),
+            Err(cause) => {
+                self.document_slot_mut(document).notification =
+                    format!("同梱の制御設定を準備できない。原因: {cause}");
+                return None;
+            }
+        };
+        if application
+            .controller()
+            .is_ok_and(|selected| selected.original() == candidate.original())
+        {
+            return None;
+        }
+        let source = configuration_identity(application, document)?;
+        let bytes = candidate.original().to_vec();
+        let slot = self.document_slot_mut(document);
+        slot.job = Some(ConfigurationJob::Write {
+            request_id,
+            source,
+            candidate,
+            bundled: true,
+        });
+        slot.notification = "制御設定を保存中".to_owned();
+        Some(ApplicationRequest::WriteConfiguration {
+            document,
+            request_id,
+            bytes,
+        })
+    }
+
     pub(super) fn configuration_read_completed(
         &mut self,
         document: ConfigurationDocumentKind,
@@ -455,6 +507,7 @@ impl StorageOwner {
             request_id: write_id,
             source,
             candidate,
+            bundled: false,
         });
         slot.notification = format!("{}を保存中", configuration_label(document));
         (
@@ -498,10 +551,18 @@ impl StorageOwner {
             return None;
         }
         match job {
-            ConfigurationJob::Write { candidate, .. } => {
+            ConfigurationJob::Write {
+                candidate, bundled, ..
+            } => {
                 slot.has_saved = true;
-                slot.notification =
-                    format!("{}を読み込み、保存した。", configuration_label(document));
+                slot.notification = if bundled {
+                    format!(
+                        "同梱の{}を選択し、保存した。",
+                        configuration_label(document)
+                    )
+                } else {
+                    format!("{}を読み込み、保存した。", configuration_label(document))
+                };
                 Some(candidate)
             }
             ConfigurationJob::Delete { candidate, .. } => {
@@ -1257,6 +1318,92 @@ mod configuration_tests {
             assert_eq!(original(&application, document), raw);
             assert!(!owner.configuration_can_delete(document));
         }
+    }
+
+    #[test]
+    fn bundled_controller_selection_persists_and_default_selection_deletes() {
+        use birdman_game_format::controller::BundledControllerKind;
+        let document = ConfigurationDocumentKind::Controller;
+        let mut application = ApplicationSession::default();
+        application
+            .execute(SessionCommand::OpenSetup {}, BackendReadiness::Ready)
+            .unwrap();
+        let mut owner = StorageOwner::default();
+        owner.read_configuration(document, 1);
+        owner.configuration_read_completed(
+            document,
+            1,
+            ApplicationConfigurationLoad::Missing,
+            &application,
+            2,
+        );
+        // Selecting the already-active default needs no storage operation.
+        assert!(
+            owner
+                .select_bundled_controller(BundledControllerKind::DefaultRate, 3, &application)
+                .is_none()
+        );
+        let request = owner
+            .select_bundled_controller(BundledControllerKind::AutopilotSlew010, 4, &application)
+            .unwrap();
+        assert!(matches!(
+            request,
+            ApplicationRequest::WriteConfiguration { document: selected, request_id: 4, bytes }
+                if selected == document
+                    && bytes == birdman_game_content::AUTOPILOT_SLEW010_CONTROLLER_JSON
+        ));
+        // The selection commits only after the matching save completes.
+        assert_eq!(
+            application.controller().unwrap().bundled_kind(),
+            Some(BundledControllerKind::DefaultRate)
+        );
+        owner
+            .configuration_saved(document, 4, None, &application)
+            .unwrap()
+            .apply(&mut application)
+            .unwrap();
+        assert_eq!(
+            application.controller().unwrap().bundled_kind(),
+            Some(BundledControllerKind::AutopilotSlew010)
+        );
+        assert!(owner.configuration_can_delete(document));
+        // Switching to the other autopilot writes its exact bytes.
+        let request = owner
+            .select_bundled_controller(BundledControllerKind::AutopilotExp06G0110, 5, &application)
+            .unwrap();
+        assert!(matches!(
+            request,
+            ApplicationRequest::WriteConfiguration { bytes, .. }
+                if bytes == birdman_game_content::AUTOPILOT_EXP06_G0110_CONTROLLER_JSON
+        ));
+        owner
+            .configuration_saved(document, 5, None, &application)
+            .unwrap()
+            .apply(&mut application)
+            .unwrap();
+        assert_eq!(
+            application.controller().unwrap().bundled_kind(),
+            Some(BundledControllerKind::AutopilotExp06G0110)
+        );
+        // Re-selecting the default deletes the stored source.
+        let request = owner
+            .select_bundled_controller(BundledControllerKind::DefaultRate, 6, &application)
+            .unwrap();
+        assert!(matches!(
+            request,
+            ApplicationRequest::DeleteConfiguration { document: selected, request_id: 6 }
+                if selected == document
+        ));
+        owner
+            .configuration_saved(document, 6, None, &application)
+            .unwrap()
+            .apply(&mut application)
+            .unwrap();
+        assert_eq!(
+            application.controller().unwrap().bundled_kind(),
+            Some(BundledControllerKind::DefaultRate)
+        );
+        assert!(!owner.configuration_can_delete(document));
     }
 
     #[test]

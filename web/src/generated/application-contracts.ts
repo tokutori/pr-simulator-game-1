@@ -1575,6 +1575,12 @@ export type GameUiPlatformCommand = {
     readonly document: ConfigurationDocumentKind;
     readonly kind: "delete_configuration";
 } | {
+    /**
+     * Bundled controller to select.
+     */
+    readonly controller: BundledControllerKind;
+    readonly kind: "select_bundled_controller";
+} | {
     readonly kind: "reload_application";
 } | {
     readonly kind: "set_screen_render_scale";
@@ -1625,6 +1631,13 @@ export type GameUiPlatformCommand = {
 } | {
     readonly kind: "retry_stored_records";
 };
+/**
+ * Controller documents bundled with the game and selectable in Setup.
+ * Selecting one persists its exact original bytes through the same
+ * storage path as a loaded controller file, so record identity and
+ * Personal Best separation follow the document SHA-256.
+ */
+export type BundledControllerKind = "default_rate" | "autopilot_slew010" | "autopilot_exp06_g0110";
 /**
  * Result presentation mode.
  */

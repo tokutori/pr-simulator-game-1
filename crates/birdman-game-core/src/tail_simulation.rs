@@ -19,7 +19,7 @@ use crate::flight_control::ControlMode;
 use crate::tail_control::{
     TailControlCommands, TailControlError, TailControlObservation, TailControlProfile,
     TailControllerState, TailPilotIntent, TailPilotPositionCommand, TailPilotPositionMapping,
-    TailRateTarget, advance_tail_control,
+    TailRateTarget, TrueStateTailObservation, advance_tail_control, headwind_along_heading_mps,
 };
 
 mod contact_shape;
@@ -872,8 +872,12 @@ fn evaluate_tail_flight_tick(
     let (control, commands, hardware, pilot_guard) = match (config.profile, input.external_request)
     {
         (Some(profile), None) => {
+            let autopilot = matches!(
+                profile.pitch(),
+                crate::PitchController::AnalyzerAutopilot { .. }
+            );
             // The builtin guard defers unavailable wind to the original physical-stage check.
-            let datum_alpha_rad = if profile.angle_of_attack_guard().is_some() {
+            let datum_alpha_rad = if profile.angle_of_attack_guard().is_some() || autopilot {
                 datum_angle_of_attack(previous.flight_state, loads)
                     .ok()
                     .flatten()
@@ -882,12 +886,13 @@ fn evaluate_tail_flight_tick(
             };
             let (angles, regular) =
                 crate::scenario::flight_euler_angles(previous.flight_state.attitude_body_to_ned());
-            let telemetry = if matches!(
-                profile.pitch(),
-                crate::PitchController::AirspeedAttitudeRate { .. }
-            ) {
+            let telemetry = if autopilot
+                || matches!(
+                    profile.pitch(),
+                    crate::PitchController::AirspeedAttitudeRate { .. }
+                ) {
                 Some(
-                    crate::scenario::derive_flight_telemetry(
+                    crate::scenario::derive_flight_telemetry_with_velocity(
                         aircraft,
                         previous.flight_state,
                         |position| loads.wind_velocity_at(position),
@@ -904,6 +909,28 @@ fn evaluate_tail_flight_tick(
             } else {
                 None
             };
+            // True-state observation for the analyzer autopilot: exact
+            // composite-CG altitude and sink, the current movable pilot
+            // position, true heading, and the headwind component projected
+            // onto the heading sealed at launch.
+            let true_state = if autopilot {
+                let (sample, cg_velocity_ned) =
+                    telemetry.expect("autopilot telemetry is derived above");
+                let wind = sample.wind_velocity_ned_mps.components();
+                let launch_heading_rad = previous
+                    .controller_state
+                    .heading_target_rad()
+                    .unwrap_or(angles[2]);
+                Some(TrueStateTailObservation {
+                    altitude_m: sample.altitude_m,
+                    sink_rate_mps: cg_velocity_ned.components()[2],
+                    pilot_position_m: previous.flight_state.pilot_position_m(),
+                    heading_rad: regular.then_some(angles[2]),
+                    headwind_mps: headwind_along_heading_mps(wind[0], wind[1], launch_heading_rad),
+                })
+            } else {
+                None
+            };
             let control = advance_tail_control(
                 previous.incidence,
                 previous.controller_state,
@@ -914,8 +941,9 @@ fn evaluate_tail_flight_tick(
                 TailControlObservation {
                     body_rate: previous.flight_state.angular_velocity_body(),
                     euler_rad: regular.then_some(angles),
-                    airspeed_mps: telemetry.map_or(0.0, |sample| sample.airspeed_mps),
+                    airspeed_mps: telemetry.map_or(0.0, |(sample, _)| sample.airspeed_mps),
                     datum_alpha_rad,
+                    true_state,
                 },
                 PHYSICS_DT_SECONDS,
                 aircraft.tail_actuators(),

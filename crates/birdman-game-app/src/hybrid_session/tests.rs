@@ -684,3 +684,161 @@ fn playable_continuous_pilot_endpoint_requests_survive_repeated_set_after_guard_
         assert_playable_sequence(sequence);
     }
 }
+
+fn fly_neutral(
+    controller: &crate::SelectedController,
+    mode: ControlMode,
+    pilot_command: TailPilotPositionCommand,
+) -> (f64, GameSession) {
+    let selected = crate::SelectedAircraft::bundled().unwrap();
+    let definition = selected.definition();
+    let surfaces = definition.surfaces().unwrap();
+    let wind = bundled_environment().unwrap().wind_field().unwrap();
+    let loads = HybridAerodynamicLoad::try_new(
+        HybridModel::try_new(definition.polar().unwrap(), &surfaces).unwrap(),
+        definition.document().trim.air_density_kg_m3,
+        wind,
+    )
+    .unwrap();
+    let preparation = HybridSessionPreparation::try_new_for_weather(
+        &selected,
+        controller,
+        mode,
+        DEFAULT_SESSION_SEED,
+        WeatherClass::Calm,
+    )
+    .unwrap();
+    let mut session = launch(&selected, preparation.into_parts().0);
+    let mut contact = birdman_game_content::AircraftContactBuffer::try_new(
+        definition,
+        definition.contact_points().to_vec(),
+    )
+    .unwrap();
+    for tick in 1..=PLAYABLE_SEQUENCE_MAX_TICKS {
+        let input = TailFlightTickInput::new(
+            TailPilotIntent::try_new(0.0, 0.0).unwrap(),
+            TailRateTarget::try_new(0.0, 0.0).unwrap(),
+            if tick == 1 {
+                pilot_command
+            } else {
+                TailPilotPositionCommand::Hold
+            },
+        );
+        session
+            .advance_tail_flight_tick_with_shape_provider(
+                input,
+                &mut contact.bind(definition),
+                &loads,
+            )
+            .unwrap();
+        if session.snapshot().phase() == SessionPhase::Result {
+            break;
+        }
+    }
+    let result = session.snapshot().result().unwrap();
+    assert_eq!(result.reason, SessionEndReason::WaterContact, "{result:?}");
+    assert_eq!(result.failure, None);
+    (result.score.unwrap().course_parallel_m(), session)
+}
+
+#[test]
+fn bundled_autopilots_fly_further_than_the_uncontrolled_aircraft() {
+    use birdman_game_format::controller::BundledControllerKind;
+    // Uncontrolled baseline: manual mode, neutral surfaces, pilot held at trim.
+    let (baseline_m, _) = fly_neutral(
+        &crate::SelectedController::bundled().unwrap(),
+        ControlMode::Manual,
+        TailPilotPositionCommand::Hold,
+    );
+    for kind in [
+        BundledControllerKind::AutopilotSlew010,
+        BundledControllerKind::AutopilotExp06G0110,
+    ] {
+        let controller = crate::SelectedController::from_bundled(kind).unwrap();
+        assert_eq!(controller.bundled_kind(), Some(kind));
+        let (distance_m, session) = fly_neutral(
+            &controller,
+            ControlMode::Automatic,
+            TailPilotPositionCommand::Hold,
+        );
+        eprintln!("{kind:?}: {distance_m:.1} m, uncontrolled {baseline_m:.1} m");
+        assert!(
+            distance_m > baseline_m,
+            "{kind:?}: autopilot {distance_m} m, uncontrolled {baseline_m} m"
+        );
+        // The controller never demands a pilot position: with Hold input the
+        // resolved target stays at the launch trim for the whole flight.
+        let record = session.flight_record().unwrap();
+        let trim_position_m = record.samples()[0].flight_state.pilot_position_m();
+        for sample in record.samples() {
+            if let Some(target_m) = sample.controls.pilot_position_target_m() {
+                assert_eq!(target_m, trim_position_m, "{kind:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn bundled_autopilot_compensates_a_moved_pilot_without_demanding_position() {
+    use birdman_game_format::controller::BundledControllerKind;
+    let controller =
+        crate::SelectedController::from_bundled(BundledControllerKind::AutopilotSlew010).unwrap();
+    // The pilot moves aft once at launch and holds; the trim feedforward
+    // observes the new position and compensates with the elevator.
+    let (distance_m, session) = fly_neutral(
+        &controller,
+        ControlMode::Automatic,
+        TailPilotPositionCommand::Set(TailPilotPositionIntent::try_new(-0.5).unwrap()),
+    );
+    eprintln!("moved pilot slew010: {distance_m:.1} m");
+    assert!(distance_m > 0.0, "{distance_m}");
+    let record = session.flight_record().unwrap();
+    let trim_position_m = record.samples()[0].flight_state.pilot_position_m();
+    let targets: Vec<f64> = record
+        .samples()
+        .iter()
+        .filter_map(|sample| sample.controls.pilot_position_target_m())
+        .collect();
+    // One user-demanded target, retained by Hold; no controller-made target.
+    assert!(targets.iter().all(|target| *target == targets[0]));
+    assert_ne!(targets[0], trim_position_m);
+    let final_pilot_m = record
+        .samples()
+        .last()
+        .unwrap()
+        .flight_state
+        .pilot_position_m();
+    assert!(
+        (final_pilot_m - targets[0]).abs() < 0.05,
+        "pilot {final_pilot_m}, target {}",
+        targets[0]
+    );
+}
+
+#[test]
+fn bundled_autopilot_record_identity_separates_by_controller_sha() {
+    use birdman_game_format::controller::BundledControllerKind;
+    let selected = crate::SelectedAircraft::bundled().unwrap();
+    let mut identities = Vec::new();
+    for kind in BundledControllerKind::ALL {
+        let controller = crate::SelectedController::from_bundled(kind).unwrap();
+        let (_, identity) = HybridSessionPreparation::try_new_for_weather(
+            &selected,
+            &controller,
+            ControlMode::Automatic,
+            DEFAULT_SESSION_SEED,
+            WeatherClass::Calm,
+        )
+        .unwrap()
+        .into_parts();
+        assert_eq!(identity.controller_profile_id, kind.controller_id());
+        assert_eq!(
+            identity.controller_sha256.as_deref(),
+            Some(controller.raw_sha256())
+        );
+        identities.push(identity.controller_sha256.unwrap());
+    }
+    identities.sort();
+    identities.dedup();
+    assert_eq!(identities.len(), 3);
+}

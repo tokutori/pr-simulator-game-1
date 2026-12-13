@@ -1083,6 +1083,22 @@ fn init_payload(
     use birdman_game_format::controller::{
         PidDocument, PitchControllerDocument, YawControllerDocument,
     };
+    // ABI 1 init values carry only the PID cascade templates. The analyzer
+    // autopilot and heading-hold templates have no ABI 1 representation, so
+    // an external execution paired with them is rejected explicitly instead
+    // of receiving a misrepresented rate template.
+    if matches!(
+        document.pitch,
+        PitchControllerDocument::AnalyzerAutopilot { .. }
+    ) || matches!(
+        document.yaw,
+        YawControllerDocument::AnalyzerHeadingHold { .. }
+    ) {
+        return Err(
+            "外部制御器は analyzer_autopilot / analyzer_heading_hold テンプレートの初期設定を受け取れない。組み込み制御を使うか、PIDテンプレートの制御設定を選ぶ。"
+                .to_owned(),
+        );
+    }
     let trim = aircraft.trim().map_err(|cause| cause.to_string())?;
     let heading = heading
         .map(|heading| {
@@ -1132,6 +1148,7 @@ fn init_payload(
             pid(1, attitude);
             pid(3, rate);
         }
+        PitchControllerDocument::AnalyzerAutopilot { .. } => unreachable!("rejected above"),
     }
     match document.yaw {
         YawControllerDocument::Rate { rate } => pid(4, rate),
@@ -1140,9 +1157,11 @@ fn init_payload(
             pid(2, heading);
             pid(4, rate);
         }
+        YawControllerDocument::AnalyzerHeadingHold { .. } => unreachable!("rejected above"),
     }
     match document.pitch {
-        PitchControllerDocument::Rate { .. } => {}
+        PitchControllerDocument::Rate { .. }
+        | PitchControllerDocument::AnalyzerAutopilot { .. } => {}
         PitchControllerDocument::AttitudeRate {
             pitch_offset_bounds_rad,
             ..

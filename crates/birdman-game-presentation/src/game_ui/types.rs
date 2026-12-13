@@ -273,6 +273,12 @@ pub enum GameUiPlatformCommand {
         /// Independently selected original document.
         document: birdman_game_format::ConfigurationDocumentKind,
     },
+    /// Selects one bundled controller document, persisted through the same
+    /// storage path as a loaded controller file.
+    SelectBundledController {
+        /// Bundled controller to select.
+        controller: birdman_game_format::controller::BundledControllerKind,
+    },
     /// Reloads the application after its current resources have been released.
     ReloadApplication {},
     /// Changes only the Screen 3D drawing resolution.
@@ -646,6 +652,9 @@ pub struct GameUiContext<'view> {
     pub controller_notification: &'view str,
     /// Whether persisted controller source is available for deletion.
     pub controller_can_delete: bool,
+    /// Bundled controller matching the selected document's exact bytes;
+    /// absent for a loaded controller file.
+    pub controller_bundled: Option<birdman_game_format::controller::BundledControllerKind>,
     /// Current software or hardware execution category.
     pub controller_execution_name: &'view str,
     /// Shared execution source validation and persistence feedback.

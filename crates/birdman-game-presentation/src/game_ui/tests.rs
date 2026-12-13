@@ -59,6 +59,9 @@ pub(super) fn context<'view>(
         controller_name: "既定の制御設定",
         controller_notification: "",
         controller_can_delete: false,
+        controller_bundled: Some(
+            birdman_game_format::controller::BundledControllerKind::DefaultRate,
+        ),
         controller_execution_name: "組み込み制御",
         controller_execution_notification: "",
         controller_execution_can_delete: false,
@@ -1451,6 +1454,69 @@ fn flight_setup_keeps_progress_and_feedback_lines() {
         &control(&view, "game-preparation-feedback").content,
         GameUiControlContent::Status { value, .. } if value == "試験通知"
     ));
+}
+
+#[test]
+fn setup_offers_the_three_bundled_controllers_as_shared_choices() {
+    use birdman_game_format::controller::BundledControllerKind;
+    let mut session = GameSession::new();
+    session.open_setup().unwrap();
+    let platform = platform();
+    for (selected, id) in [
+        (
+            BundledControllerKind::DefaultRate,
+            "game-setup-controller-default-rate",
+        ),
+        (
+            BundledControllerKind::AutopilotSlew010,
+            "game-setup-controller-autopilot-slew010",
+        ),
+        (
+            BundledControllerKind::AutopilotExp06G0110,
+            "game-setup-controller-autopilot-exp06-g0110",
+        ),
+    ] {
+        let mut context = context(&session, difficulty(), &platform);
+        context.controller_bundled = Some(selected);
+        let view = game_ui_view(&GameUiState::default(), &context).unwrap();
+        let choices: Vec<_> = view.panels[0]
+            .controls
+            .iter()
+            .filter(|control| {
+                matches!(
+                    &control.content,
+                    GameUiControlContent::Button {
+                        presentation: GameUiButtonPresentation::Choice { group, .. },
+                        ..
+                    } if group == "controller"
+                )
+            })
+            .collect();
+        assert_eq!(choices.len(), 3);
+        let chosen = control(&view, id);
+        assert!(matches!(
+            &chosen.content,
+            GameUiControlContent::Button {
+                action: GameUiAction::Platform {
+                    command: GameUiPlatformCommand::SelectBundledController { controller },
+                },
+                presentation: GameUiButtonPresentation::Choice { selected: true, .. },
+            } if *controller == selected
+        ));
+        assert_eq!(
+            choices
+                .iter()
+                .filter(|control| matches!(
+                    &control.content,
+                    GameUiControlContent::Button {
+                        presentation: GameUiButtonPresentation::Choice { selected: true, .. },
+                        ..
+                    }
+                ))
+                .count(),
+            1
+        );
+    }
 }
 
 #[test]

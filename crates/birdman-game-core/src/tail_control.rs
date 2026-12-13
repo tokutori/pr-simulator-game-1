@@ -11,13 +11,22 @@ pub use pilot_position::{
 };
 
 mod actuator;
+pub mod autopilot;
 mod config;
 mod controller;
 mod pid;
 pub use actuator::{TailActuatorUpdate, TailIncidenceRequest, advance_tail_actuators};
+pub use autopilot::{
+    AnalyzerAutopilotAlphaGuard, AnalyzerAutopilotFlare, AnalyzerAutopilotInnerLoop,
+    AnalyzerAutopilotMemory, AnalyzerAutopilotOuterLoop, AnalyzerAutopilotParams,
+    AnalyzerAutopilotSchedule, AnalyzerAutopilotTrim, AnalyzerAutopilotTrimPoint,
+    AnalyzerAutopilotTrimTable, AnalyzerHeadingHoldParams, headwind_along_heading_mps,
+};
 pub use config::{ControllerReference, PitchController, TailControlProfile, YawController};
 use controller::ControllerCandidate;
-pub use controller::{TailControlObservation, TailControllerState, advance_tail_control};
+pub use controller::{
+    TailControlObservation, TailControllerState, TrueStateTailObservation, advance_tail_control,
+};
 pub use pid::{PidConfig, PidMemory};
 
 /// One tail's structural stops and angular-speed limit, relative to neutral mounting.
@@ -460,6 +469,7 @@ pub(crate) fn test_control(
             euler_rad: None,
             airspeed_mps: 0.0,
             datum_alpha_rad: None,
+            true_state: None,
         },
         seconds,
         limits,

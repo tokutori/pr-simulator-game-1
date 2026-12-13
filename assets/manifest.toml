@@ -191,6 +191,26 @@ attribution = "© OpenStreetMap contributors"
 processing = "tools/world-build/build_biwa_world.py; WGS84 origin 35.294075,136.254448; 3 km square; beach, woodland, tree-row, pier, quay and breakwater ways; source OSM XML excluded"
 
 [[assets]]
+path = "assets/controllers/autopilot-slew010-v1.json"
+sha256 = "19beec46ed7de30a1109c98f354eb16e5b9094924659e7012d6f187436e36b97"
+source = "Analyzer elevator-autopilot slew010 parameters"
+source_version = "Controller document schema 1"
+license = "MIT"
+license_url = "../LICENSE"
+attribution = "pr-simulator-game contributors"
+processing = "Cascade autopilot with 0.10 rad/s command slew; aircraft trim table resolved from the selected aircraft at preparation"
+
+[[assets]]
+path = "assets/controllers/autopilot-exp06-g0110-v1.json"
+sha256 = "dd32e3a5559e158b7ecbb84d94f54f09a7ffde7903f9a5577a9c6f04415ac2a3"
+source = "Analyzer elevator-autopilot exp06-g0110 parameters"
+source_version = "Controller document schema 1"
+license = "MIT"
+license_url = "../LICENSE"
+attribution = "pr-simulator-game contributors"
+processing = "Cascade autopilot with exponential-decay inner loop lambda 0.6 /s and alpha-guard threshold 0.110 rad; aircraft trim table resolved from the selected aircraft at preparation"
+
+[[assets]]
 path = "assets/controllers/default-rate-v1.json"
 sha256 = "8d5e2f5044d9c5948c31b414079475cf01c1134ad4b8070eedf9c443d327da4c"
 source = "Original two-axis rate controller settings"
