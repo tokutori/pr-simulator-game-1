@@ -47,7 +47,7 @@ D=(D_{information},D_{assistance},D_{weather})
 | 軸 | 選択と責務 |
 |---|---|
 | Information | Full・Standard・Minimal・Realistic・Custom。HUDと情報補助だけを変更する |
-| Assistance | 手動・混合・自動。実効authorityは0・選択controller JSONのA・1 |
+| Assistance | 手動・アシスト・混合・自動。手動・混合・自動の実効authorityは0・選択controller JSONのA・1。アシストは手動操舵へ昇降舵の角速度減衰を加算する |
 | Weather | Calm・Mild・Typical・Challenging・NearLimit。登録scenarioと環境を選択する |
 
 - 各設定で6DoF方程式、係数、風の作用、actuator、積分刻み、質量特性の算出規則を共用する。
@@ -103,6 +103,7 @@ u_{surface}=(1-a)u_{pilot,surface}+a u_{FBW,surface},\qquad 0\le a\le1
 ```
 
 - Manualは$a=0$、Automaticは$a=1$、Sharedは混合設定である。
+- Assistは混合を行わず、手動操舵感度を維持して昇降舵へ$0.2\ \mathrm{s}\times q$の角速度減衰を加算し、方向舵は手動だけとする。迎角保護は組込み制御で有効であり、外部制御では「迎角保護: なし（外部制御）」と表示する。
 - 身体の目標位置は別経路で扱う。
 - actuator特性を難易度で変更しない。
 - 実装済みの入力・尾翼保護と、その限界は[飛行制御](flight-control.md)を参照する。

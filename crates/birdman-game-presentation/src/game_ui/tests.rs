@@ -13,7 +13,7 @@ use birdman_game_core::{
 };
 use birdman_game_format::WaterQuality;
 use birdman_game_format::{
-    DifficultyPreset, DifficultySettings, HudCue, InformationLevel, WeatherClass,
+    AssistanceLevel, DifficultyPreset, DifficultySettings, HudCue, InformationLevel, WeatherClass,
 };
 
 pub(super) fn platform() -> GameUiPlatformInput {
@@ -68,6 +68,7 @@ pub(super) fn context<'view>(
         controller_pair_diagnostic: None,
         controller_shared_authority: Some(0.5),
         controller_effective_authority: Some(0.0),
+        angle_of_attack_protection: birdman_game_app::application::AngleOfAttackProtection::BuiltIn,
         aircraft_name: "既定の機体",
         aircraft_notification: "",
         aircraft_can_delete: false,
@@ -1587,7 +1588,7 @@ fn web_setup_candidates_groups_order_and_primary_action_are_shared() {
     for (group, count) in [
         ("preset", 4),
         ("information", 5),
-        ("assistance", 3),
+        ("assistance", 4),
         ("weather", 5),
     ] {
         assert_eq!(controls.iter().filter(|control| matches!(&control.content, GameUiControlContent::Button { presentation: GameUiButtonPresentation::Choice { group: value, .. }, .. } if value == group)).count(), count);
@@ -6074,4 +6075,75 @@ fn hud_warns_only_while_the_published_state_is_outside_the_validated_envelope() 
     assert_eq!(*tone, GameUiHudTone::Warning);
     assert!(value.starts_with("検証域外（"), "{value}");
     assert!(value.contains("迎角"), "{value}");
+}
+
+#[test]
+fn setup_offers_manual_assist_shared_automatic_and_guard_text_matches_execution() {
+    let platform = platform();
+    let mut session = GameSession::new();
+    session.open_setup().unwrap();
+    let assist_difficulty = difficulty().with_assistance(AssistanceLevel::Assist);
+    let view = game_ui_view(
+        &GameUiState::default(),
+        &context(&session, assist_difficulty, &platform),
+    )
+    .unwrap();
+    let choices = view.panels[0]
+        .controls
+        .iter()
+        .filter(|control| control.section == "assistance")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        choices
+            .iter()
+            .map(|control| control.label.as_str())
+            .collect::<Vec<_>>(),
+        ["手動", "アシスト", "混合（FBW 50%）", "自動"]
+    );
+    let selected = choices
+        .iter()
+        .filter(|control| {
+            matches!(
+                &control.content,
+                GameUiControlContent::Button {
+                    presentation: GameUiButtonPresentation::Choice { selected: true, .. },
+                    ..
+                }
+            )
+        })
+        .map(|control| control.label.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(selected, ["アシスト"]);
+
+    // Briefing shows the guard applicability supplied through the context:
+    // built-in execution has the guard, external execution does not.
+    let mut briefing = GameSession::new();
+    briefing.open_setup().unwrap();
+    prepare_manual_flight(&mut briefing, WeatherClass::Calm, 42).unwrap();
+    briefing.mark_briefing_ready().unwrap();
+    for (protection, expected) in [
+        (
+            birdman_game_app::application::AngleOfAttackProtection::BuiltIn,
+            "操縦支援: アシスト・迎角保護: 有効",
+        ),
+        (
+            birdman_game_app::application::AngleOfAttackProtection::External,
+            "操縦支援: アシスト・迎角保護: なし（外部制御）",
+        ),
+        (
+            birdman_game_app::application::AngleOfAttackProtection::Unknown,
+            "操縦支援: アシスト・迎角保護: 不明",
+        ),
+    ] {
+        let mut context = context(&briefing, assist_difficulty, &platform);
+        context.angle_of_attack_protection = protection;
+        context.controller_effective_authority = None;
+        let view = game_ui_view(&GameUiState::default(), &context).unwrap();
+        let conditions = control(&view, "game-briefing-conditions");
+        let GameUiControlContent::Status { value, .. } = &conditions.content else {
+            panic!("briefing conditions must be a status control");
+        };
+        assert!(value.contains(expected), "{value}");
+        assert!(!value.contains("FBW"), "{value}");
+    }
 }

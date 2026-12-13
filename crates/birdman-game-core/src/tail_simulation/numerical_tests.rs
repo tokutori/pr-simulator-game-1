@@ -240,7 +240,7 @@ fn integrate(
                 .resolve(
                     aircraft,
                     previous.pilot_position_target,
-                    input.pilot_position,
+                    input.pilot_position_command(),
                 )
                 .unwrap();
             let pilot_acceleration = pilot_target_acceleration(

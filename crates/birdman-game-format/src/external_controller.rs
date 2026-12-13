@@ -214,7 +214,7 @@ pub struct InitPayload {
     pub pitch_template: u32,
     /// Rate=0, HeadingRate=1.
     pub yaw_template: u32,
-    /// Manual=0, Shared=1, Automatic=2.
+    /// Manual=0, Shared=1, Automatic=2, Assist=3.
     pub requested_mode: u32,
     /// Guard-present bit0 and initial-heading-present bit1.
     pub flags: u32,
@@ -408,7 +408,7 @@ impl ControllerFrame {
         };
         if p.pitch_template > 2
             || p.yaw_template > 1
-            || p.requested_mode > 2
+            || p.requested_mode > 3
             || p.flags & !3 != 0
             || !(0.0..=1.0).contains(&p.values[58])
             || !(0.0..=1.0).contains(&p.values[59])

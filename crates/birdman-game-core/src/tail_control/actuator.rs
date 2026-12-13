@@ -138,3 +138,20 @@ pub fn advance_tail_actuators(
         obstruction_mask: mask,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_request_carries_only_elevator_and_rudder_angles() {
+        // Exhaustive destructuring: an external controller output has no
+        // field that could create a pilot-position demand.
+        let request = TailIncidenceRequest::try_new(0.1, -0.2).unwrap();
+        let TailIncidenceRequest {
+            elevator_rad,
+            rudder_rad,
+        } = request;
+        assert_eq!((elevator_rad, rudder_rad), (0.1, -0.2));
+    }
+}

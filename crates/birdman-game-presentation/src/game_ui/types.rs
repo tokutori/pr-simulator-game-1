@@ -662,8 +662,12 @@ pub struct GameUiContext<'view> {
     pub controller_pair_diagnostic: Option<String>,
     /// Shared-mode authority supplied by the selected controller document.
     pub controller_shared_authority: Option<f64>,
-    /// Recorded or prepared effective authority, absent for unknown legacy modes.
+    /// Recorded or prepared effective authority, absent for unknown legacy modes
+    /// and for Assist, which adds damping instead of blending.
     pub controller_effective_authority: Option<f64>,
+    /// Whether the built-in angle-of-attack guard applies to the displayed
+    /// selection, sealed flight or record, supplied by the runtime owner.
+    pub angle_of_attack_protection: birdman_game_app::application::AngleOfAttackProtection,
     /// Whether the selected aircraft matches the displayed recorded geometry.
     pub aircraft_replay_available: bool,
     /// Selected launch reference for weather readouts, independent of resource keys.

@@ -24,7 +24,41 @@ impl TailPilotPositionIntent {
     }
 }
 
+/// Body-position demand created by the input owner: the virtual
+/// centre-of-gravity sensor boundary of one tick.
+///
+/// Only the input owner (keyboard, gamepad, touch, or a dedicated
+/// controller device) creates this demand. Controller outputs
+/// (`TailControlCommands`, `TailIncidenceRequest`) carry tail incidence
+/// alone and have no field that could create or replace it. The
+/// angle-of-attack guard may narrow the resolved target toward trim as
+/// protection, but it never originates a demand.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(verus_only, vstd::prelude::verus_verify)]
+pub struct PilotPositionDemand(TailPilotPositionCommand);
+
+impl PilotPositionDemand {
+    /// Wraps the input owner's explicit Hold/Set command for one tick.
+    pub const fn new(command: TailPilotPositionCommand) -> Self {
+        Self(command)
+    }
+
+    /// Returns the wrapped Hold/Set command.
+    pub const fn command(self) -> TailPilotPositionCommand {
+        self.0
+    }
+}
+
+impl From<TailPilotPositionCommand> for PilotPositionDemand {
+    fn from(command: TailPilotPositionCommand) -> Self {
+        Self(command)
+    }
+}
+
 /// Explicitly retains the last target or accepts one new normalized target.
+///
+/// This is the payload of [`PilotPositionDemand`], the input-owner boundary
+/// type for body-position demand.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(verus_only, vstd::prelude::verus_verify)]
 pub enum TailPilotPositionCommand {

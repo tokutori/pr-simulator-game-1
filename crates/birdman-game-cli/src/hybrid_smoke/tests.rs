@@ -4,9 +4,10 @@ use birdman_game_format::{FlightRecordEndReasonDocument, TailFlightRecordControl
 use serde_json::{Value, json};
 
 #[test]
-fn three_authorities_preserve_two_axis_intent_and_independent_pilot_target() {
+fn four_modes_preserve_two_axis_intent_and_independent_pilot_target() {
     let modes = [
         ControlMode::Manual,
+        ControlMode::Assist,
         ControlMode::Shared(FbwAuthority::try_new(0.5).unwrap()),
         ControlMode::Automatic,
     ];

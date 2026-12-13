@@ -49,7 +49,9 @@ pub use aerodynamics_contract::{
 pub use contact::{
     ContactError, TailContactShapeProvider, WaterContactGeometry, WingBendingFactor,
 };
-pub use flight_control::{ActuatorConfig, ActuatorError, ControlMode, FbwAuthority};
+pub use flight_control::{
+    ASSIST_PITCH_DAMPING_SECONDS, ActuatorConfig, ActuatorError, ControlMode, FbwAuthority,
+};
 pub use flight_record::{
     FlightRecord, FlightRecordAcceleration, FlightRecordBoundaryEvent, FlightRecordControlCapture,
     FlightRecordControlError, FlightRecordControls, FlightRecordDisposition, FlightRecordError,
@@ -72,12 +74,12 @@ pub use scoring::{
 pub use session_contract::{ControllerExecution, SessionEndReason, SessionScenarioIdentity};
 pub use steady_glide::{SteadyGlideConditions, SteadyGlideError, SteadyGlideTrim};
 pub use tail_control::{
-    ControllerReference, PidConfig, PidMemory, PitchController, TailActuatorLimits,
-    TailActuatorUpdate, TailAngleOfAttackGuard, TailControlCommands, TailControlError,
-    TailControlObservation, TailControlProfile, TailControlUpdate, TailControllerState,
-    TailIncidenceRequest, TailPilotIntent, TailPilotPositionCommand, TailPilotPositionIntent,
-    TailPilotPositionMapping, TailRateTarget, YawController, advance_tail_actuators,
-    advance_tail_control,
+    ControllerReference, PidConfig, PidMemory, PilotPositionDemand, PitchController,
+    TailActuatorLimits, TailActuatorUpdate, TailAngleOfAttackGuard, TailControlCommands,
+    TailControlError, TailControlObservation, TailControlProfile, TailControlUpdate,
+    TailControllerState, TailIncidenceRequest, TailPilotIntent, TailPilotPositionCommand,
+    TailPilotPositionIntent, TailPilotPositionMapping, TailRateTarget, YawController,
+    advance_tail_actuators, advance_tail_control,
 };
 pub use tail_scenario::{
     TailFlightRunError, TailFlightRunOutcome, TailFlightScenario, TailFlightScenarioError,

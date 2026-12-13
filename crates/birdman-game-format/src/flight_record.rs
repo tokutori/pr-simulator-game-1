@@ -148,8 +148,10 @@ pub enum FlightRecordAssistanceDocument {
     Strong,
     /// Shared pilot and FBW authority.
     Assisted,
-    /// Limited FBW authority.
+    /// Limited FBW authority retained for recorded legacy selections.
     Light,
+    /// Pilot surface commands plus elevator pitch-rate damping.
+    Assist,
     /// Pilot-only surface commands.
     Manual,
 }
@@ -288,6 +290,7 @@ impl FlightRecordDifficultyDocument {
             FlightRecordAssistanceDocument::Strong => AssistanceLevel::Strong,
             FlightRecordAssistanceDocument::Assisted => AssistanceLevel::Assisted,
             FlightRecordAssistanceDocument::Light => AssistanceLevel::Light,
+            FlightRecordAssistanceDocument::Assist => AssistanceLevel::Assist,
             FlightRecordAssistanceDocument::Manual => AssistanceLevel::Manual,
         };
         let weather = match self.weather {
@@ -355,6 +358,7 @@ impl From<AssistanceLevel> for FlightRecordAssistanceDocument {
             AssistanceLevel::Strong => Self::Strong,
             AssistanceLevel::Assisted => Self::Assisted,
             AssistanceLevel::Light => Self::Light,
+            AssistanceLevel::Assist => Self::Assist,
             AssistanceLevel::Manual => Self::Manual,
         }
     }

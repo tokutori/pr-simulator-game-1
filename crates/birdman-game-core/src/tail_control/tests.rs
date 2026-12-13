@@ -647,3 +647,144 @@ fn guard_onset_fraction_moves_the_attenuation_onset() {
     let expected_retained = (0.09_f64 - 0.03) / (0.09 - 0.25 * 0.09);
     assert!((retained(0.25) - (-0.2 * expected_retained)).abs() <= 1e-12);
 }
+
+#[test]
+fn assist_adds_pitch_rate_damping_to_manual_elevator_and_keeps_rudder_manual() {
+    let selected = profile(
+        PitchController::Rate {
+            rate: pid(0.9, 1.0, 0.0),
+        },
+        YawController::Rate {
+            rate: pid(0.9, 1.0, 0.0),
+        },
+        0.5,
+    );
+    let state = TailControllerState::initial(None);
+    let pilot = TailPilotIntent::try_new(0.5, -0.25).unwrap();
+    let target = TailRateTarget::try_new(-0.4, 0.4).unwrap();
+    let observe = observation(0.2, -0.2, None);
+    let manual = evaluated(state, selected, ControlMode::Manual, pilot, target, observe);
+    let assist = evaluated(state, selected, ControlMode::Assist, pilot, target, observe);
+    // Manual sensitivity is unchanged; only 0.2 s * q is added to the elevator.
+    assert_eq!(
+        assist.commands().manual_incidence_target(),
+        manual.commands().manual_incidence_target()
+    );
+    assert!(
+        (assist.incidence().elevator_rad()
+            - (manual.incidence().elevator_rad() + crate::ASSIST_PITCH_DAMPING_SECONDS * 0.2))
+            .abs()
+            < 1e-15
+    );
+    assert_eq!(
+        assist.incidence().rudder_rad(),
+        manual.incidence().rudder_rad()
+    );
+    // The recorded feedback component is the damping term alone.
+    assert!(
+        (assist.commands().fbw_incidence_target().elevator_rad()
+            - crate::ASSIST_PITCH_DAMPING_SECONDS * 0.2)
+            .abs()
+            < 1e-15
+    );
+    assert_eq!(assist.commands().fbw_incidence_target().rudder_rad(), 0.0);
+    // The unused PID cascade integral stays frozen, as in Manual.
+    assert!(
+        assist
+            .admitted_state(0.1)
+            .unwrap()
+            .stages()
+            .iter()
+            .all(|stage| stage.integral() == 0.0)
+    );
+    // The sum is clamped to the existing incidence range on both sides.
+    for (nose_up, q, expected) in [(-1.0, 1.0, 0.2), (1.0, -1.0, -0.2)] {
+        let clamped = evaluated(
+            state,
+            selected,
+            ControlMode::Assist,
+            TailPilotIntent::try_new(nose_up, 0.0).unwrap(),
+            target,
+            observation(q, 0.0, None),
+        );
+        assert_eq!(clamped.incidence().elevator_rad(), expected);
+    }
+}
+
+#[test]
+fn assist_keeps_the_builtin_angle_of_attack_guard() {
+    let selected = profile(
+        PitchController::Rate {
+            rate: pid(0.2, 0.0, 0.0),
+        },
+        YawController::Rate {
+            rate: pid(0.2, 0.0, 0.0),
+        },
+        0.5,
+    )
+    .with_angle_of_attack_guard(
+        TailAngleOfAttackGuard::try_new([-0.09, 0.09], 0.0, 0.5, 1.0, 1.6).unwrap(),
+    );
+    let mut observe = observation(0.0, 0.0, None);
+    observe.datum_alpha_rad = Some(0.09);
+    let pilot = TailPilotIntent::try_new(1.0, 0.0).unwrap();
+    let target = TailRateTarget::try_new(0.0, 0.0).unwrap();
+    let assist = evaluated(
+        TailControllerState::initial(None),
+        selected,
+        ControlMode::Assist,
+        pilot,
+        target,
+        observe,
+    );
+    // At the upper alpha endpoint the guard projects the nose-up elevator
+    // request to neutral, exactly as on the other built-in modes.
+    assert_eq!(
+        assist.commands().mixed_incidence_target().elevator_rad(),
+        -0.2
+    );
+    assert_eq!(assist.incidence().elevator_rad(), 0.0);
+}
+
+#[test]
+fn controller_output_carries_tail_incidence_without_a_pilot_position_field() {
+    // Exhaustive destructuring is the type-level check: adding a
+    // pilot-position (or any other) field to the controller output breaks
+    // this test's compilation. Body-position demand enters a tick only as
+    // the input owner's PilotPositionDemand; advance_tail_control has no
+    // pilot-position parameter and its output cannot originate one.
+    let selected = profile(
+        PitchController::Rate {
+            rate: pid(0.2, 0.0, 0.0),
+        },
+        YawController::Rate {
+            rate: pid(0.2, 0.0, 0.0),
+        },
+        0.5,
+    );
+    for mode in [
+        ControlMode::Manual,
+        ControlMode::Assist,
+        ControlMode::Shared(FbwAuthority::try_new(0.5).unwrap()),
+        ControlMode::Automatic,
+    ] {
+        let update = evaluated(
+            TailControllerState::initial(None),
+            selected,
+            mode,
+            TailPilotIntent::try_new(0.5, -0.25).unwrap(),
+            TailRateTarget::try_new(0.1, -0.1).unwrap(),
+            observation(0.2, -0.2, None),
+        );
+        let TailControlCommands {
+            manual,
+            feedback,
+            mixed,
+        } = update.commands();
+        assert_eq!(manual, update.commands().manual_incidence_target());
+        assert_eq!(feedback, update.commands().fbw_incidence_target());
+        assert_eq!(mixed, update.commands().mixed_incidence_target());
+        let demand = crate::PilotPositionDemand::new(TailPilotPositionCommand::Hold);
+        assert_eq!(demand.command(), TailPilotPositionCommand::Hold);
+    }
+}

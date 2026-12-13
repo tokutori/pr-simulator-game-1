@@ -481,6 +481,7 @@ pub(super) fn encode(
                 row.push(
                     match mode {
                         crate::FlightRecordControlMode::Manual => "manual",
+                        crate::FlightRecordControlMode::Assist => "assist",
                         crate::FlightRecordControlMode::Shared { .. } => "shared",
                         crate::FlightRecordControlMode::Automatic => "automatic",
                     }
@@ -488,7 +489,8 @@ pub(super) fn encode(
                 );
                 row.push(
                     match mode.to_core()? {
-                        birdman_game_core::ControlMode::Manual => 0.0,
+                        birdman_game_core::ControlMode::Manual
+                        | birdman_game_core::ControlMode::Assist => 0.0,
                         birdman_game_core::ControlMode::Shared(authority) => authority.value(),
                         birdman_game_core::ControlMode::Automatic => 1.0,
                     }

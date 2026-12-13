@@ -263,6 +263,7 @@ fn hash_controller_mode(hasher: &mut Sha256, mode: ControlMode) {
             hash_f64(hasher, authority.value());
         }
         ControlMode::Automatic => hasher.update([2]),
+        ControlMode::Assist => hasher.update([3]),
     }
 }
 
@@ -286,6 +287,7 @@ fn hash_assistance(hasher: &mut Sha256, assistance: AssistanceLevel) {
         AssistanceLevel::Assisted => 1,
         AssistanceLevel::Light => 2,
         AssistanceLevel::Manual => 3,
+        AssistanceLevel::Assist => 4,
     }]);
 }
 

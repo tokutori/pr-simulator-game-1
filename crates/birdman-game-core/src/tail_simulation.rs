@@ -226,13 +226,14 @@ pub enum TailPilotMotionAdmission {
     Rearmed,
 }
 
-/// Device-independent tail intent, desired q/r and independent pilot-position command.
+/// Device-independent tail intent, desired q/r and the input owner's
+/// independent body-position demand ([`crate::PilotPositionDemand`]).
 #[cfg_attr(verus_only, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TailFlightTickInput {
     pilot: TailPilotIntent,
     desired_rate: TailRateTarget,
-    pilot_position: TailPilotPositionCommand,
+    pilot_position: crate::PilotPositionDemand,
     pilot_motion_admission: TailPilotMotionAdmission,
     external_request: Option<crate::TailIncidenceRequest>,
 }
@@ -247,7 +248,7 @@ impl TailFlightTickInput {
         Self {
             pilot,
             desired_rate,
-            pilot_position,
+            pilot_position: crate::PilotPositionDemand::new(pilot_position),
             pilot_motion_admission: TailPilotMotionAdmission::Continued,
             external_request: None,
         }
@@ -296,6 +297,11 @@ impl TailFlightTickInput {
     #[cfg_attr(verus_only, verus_verify(dual_spec))]
     #[cfg_attr(verus_only, verus_spec(returns self.pilot_position_command()))]
     pub const fn pilot_position_command(self) -> TailPilotPositionCommand {
+        self.pilot_position.command()
+    }
+
+    /// Returns the input owner's body-position demand for this tick.
+    pub const fn pilot_position_demand(self) -> crate::PilotPositionDemand {
         self.pilot_position
     }
 }
@@ -949,7 +955,7 @@ fn evaluate_tail_flight_tick(
         .resolve(
             aircraft,
             previous.pilot_position_demand,
-            input.pilot_position,
+            input.pilot_position.command(),
         )
         .map_err(TailFlightTickError::Dynamics)?;
     let guarded_target = if let Some((guard, alpha)) = pilot_guard {

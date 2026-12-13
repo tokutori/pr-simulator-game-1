@@ -226,13 +226,14 @@ impl PreparedFlight {
     }
 }
 
-/// Resolves three live modes with the selected controller's Shared authority.
+/// Resolves four live modes with the selected controller's Shared authority.
 pub(crate) fn control_mode(
     assistance: AssistanceLevel,
     shared_authority: f64,
 ) -> Result<ControlMode, ActuatorError> {
     match assistance {
         AssistanceLevel::Strong => Ok(ControlMode::Automatic),
+        AssistanceLevel::Assist => Ok(ControlMode::Assist),
         AssistanceLevel::Manual => Ok(ControlMode::Manual),
         AssistanceLevel::Assisted | AssistanceLevel::Light => {
             FbwAuthority::try_new(shared_authority).map(ControlMode::Shared)

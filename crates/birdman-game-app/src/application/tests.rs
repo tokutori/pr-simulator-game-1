@@ -293,6 +293,7 @@ fn public_defaults_and_live_selection_use_the_selected_controller_authority() {
     );
     for (mode, assistance) in [
         (ControlMode::Manual, AssistanceLevel::Manual),
+        (ControlMode::Assist, AssistanceLevel::Assist),
         (
             ControlMode::Shared(birdman_game_core::FbwAuthority::try_new(0.5).unwrap()),
             AssistanceLevel::Assisted,
@@ -1882,4 +1883,59 @@ fn aerodynamic_limits_follow_the_latest_published_state() {
     }
     assert!(finalized, "the flight did not finalize within the bound");
     assert_eq!(application.aerodynamic_limits(), None);
+}
+
+#[test]
+fn angle_of_attack_protection_follows_selected_and_sealed_execution() {
+    use super::AngleOfAttackProtection;
+    use birdman_game_format::external_controller::{
+        NativeControllerConnection, NativeControllerDocument,
+    };
+    let mut application = ApplicationSession::default();
+    assert_eq!(
+        application.display_angle_of_attack_protection(),
+        AngleOfAttackProtection::BuiltIn
+    );
+    execute(&mut application, SessionCommand::OpenSetup {});
+    execute(
+        &mut application,
+        SessionCommand::SelectAssistance {
+            assistance: AssistanceLevel::Assist,
+        },
+    );
+    execute(&mut application, SessionCommand::Prepare {});
+    assert_eq!(
+        application.prepared().unwrap().execution.requested_mode(),
+        ControlMode::Assist
+    );
+    assert_eq!(
+        application.display_angle_of_attack_protection(),
+        AngleOfAttackProtection::BuiltIn
+    );
+
+    let document = NativeControllerDocument {
+        schema_version: 1,
+        connection: NativeControllerConnection::Hitl {
+            port: "software-observations".into(),
+            baud_rate: 2_000_000,
+            hardware_id: "software-fixture".into(),
+            firmware_id: "1".into(),
+        },
+    };
+    let mut external = ApplicationSession::default();
+    external
+        .select_controller_execution(
+            crate::SelectedControllerExecution::decode(serde_json::to_vec(&document).unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        external.display_angle_of_attack_protection(),
+        AngleOfAttackProtection::External
+    );
+    execute(&mut external, SessionCommand::OpenSetup {});
+    assert_eq!(
+        external.display_angle_of_attack_protection(),
+        AngleOfAttackProtection::External
+    );
 }
