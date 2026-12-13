@@ -230,7 +230,7 @@ impl<'a> StaticPolarHeightLevel<'a> {
             return Err(AeroError::NonFinite);
         }
         if height_ratio <= 0.0
-            || height_ratio > 1.0
+            || height_ratio >= 1.0
             || rows.len() < 2
             || rows
                 .windows(2)
@@ -484,10 +484,10 @@ impl<'a> StaticPolar<'a> {
     ///
     /// The floor belongs to the coefficient path alone. A table with height
     /// levels carries the surface effect in its slices, so its derivation
-    /// applies no floor: the returned factor is the unfloored relation,
-    /// which the hybrid tail-strip increment scales by, and the height
-    /// ratio selects the slice. Applying the floor here would leak the
-    /// coefficient path into the slice path through that increment.
+    /// applies no floor: the returned factor is the unfloored relation and
+    /// the height ratio selects the slice. Hybrid tail strips derive their
+    /// own unfloored factor from their own height and surface span, so the
+    /// floor never reaches a tail-strip difference.
     pub fn ground_effect_at(
         self,
         state: &FlightState,

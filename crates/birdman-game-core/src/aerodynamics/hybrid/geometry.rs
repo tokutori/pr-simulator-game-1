@@ -155,9 +155,16 @@ impl<'a> HybridSurfaceGeometry<'a> {
                 let strip_projected_area = projected_span * mean_chord;
                 projected_area += strip_projected_area;
                 surface_area += surface_span * mean_chord;
+                // Exact area centroid of a linear-chord strip: at
+                // fraction t_bar = (c0 + 2 c1) / (3 (c0 + c1)) from the
+                // first station, not the strip midpoint. The scaled
+                // chords give the same ratio without overflow.
+                let centroid_fraction =
+                    (first_chord + 2.0 * second_chord) / (3.0 * (first_chord + second_chord));
                 for axis in 0..3 {
-                    centroid_weighted[axis] +=
-                        strip_projected_area * 0.5 * (first[axis] + second[axis]);
+                    centroid_weighted[axis] += strip_projected_area
+                        * ((1.0 - centroid_fraction) * first[axis]
+                            + centroid_fraction * second[axis]);
                 }
                 projected_chord_squared += projected_span * squared_chord_integral;
                 surface_chord_squared += surface_span * squared_chord_integral;

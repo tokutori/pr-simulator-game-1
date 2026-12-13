@@ -601,6 +601,35 @@ fn height_level_rows_failing_continuation_are_rejected_at_validation() {
 }
 
 #[test]
+fn height_level_ratio_at_or_above_one_is_rejected_at_validation() {
+    // The free-air table is the slice at height ratio 1.0; a level at or
+    // above it is outside the open interval (0, 1) the core accepts.
+    for ratio in [1.0, 1.5] {
+        let mut document = valid_document();
+        document.polar.height_levels = vec![AircraftPolarHeightLevelDocument {
+            height_ratio: ratio,
+            rows: document.polar.rows.clone(),
+        }];
+        let Err(AircraftFormatError::Validation(issues)) = document.validate() else {
+            panic!("expected the height ratio issue for {ratio}");
+        };
+        assert!(
+            issues.iter().any(|issue| {
+                issue.code == AircraftValidationCode::Polar
+                    && issue.path == "/polar/height_levels/0/height_ratio"
+            }),
+            "missing height ratio issue for {ratio}"
+        );
+    }
+    let mut document = valid_document();
+    document.polar.height_levels = vec![AircraftPolarHeightLevelDocument {
+        height_ratio: 0.999,
+        rows: document.polar.rows.clone(),
+    }];
+    assert!(document.validate().is_ok());
+}
+
+#[test]
 fn base_rows_failing_continuation_are_rejected_at_validation() {
     // The base-table counterpart of the height-level case above: zeroing
     // the last row's induced drag passes every per-field check, but the

@@ -1038,7 +1038,11 @@ fn admit_pilot_target(
     }
     let position = state.pilot_position_m();
     let velocity = state.pilot_velocity_mps();
-    let direction = (demand.position_m() - position).signum();
+    // `f64::signum` maps +0.0 to 1.0, so a demand exactly at the current
+    // position must be judged before taking the sign: it requests no
+    // motion in either direction.
+    let error = demand.position_m() - position;
+    let direction = if error == 0.0 { 0.0 } else { error.signum() };
     let plan = pilot_braking_plan(aircraft, position, velocity, PHYSICS_DT_SECONDS)
         .map_err(TailFlightTickError::Dynamics)?;
     // A new request on the other side first completes the current certified stop.
