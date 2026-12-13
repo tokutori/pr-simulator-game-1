@@ -1,3 +1,6 @@
+#[cfg(verus_only)]
+use vstd::prelude::*;
+
 use super::TailControlError;
 use crate::dynamics::{AircraftModel, DynamicsError, PilotPositionTarget};
 
@@ -44,6 +47,8 @@ impl PilotPositionDemand {
     }
 
     /// Returns the wrapped Hold/Set command.
+    #[cfg_attr(verus_only, vstd::prelude::verus_verify(dual_spec))]
+    #[cfg_attr(verus_only, verus_spec(returns self.command()))]
     pub const fn command(self) -> TailPilotPositionCommand {
         self.0
     }
