@@ -411,3 +411,73 @@ fn registered_trim_balances_the_complete_hybrid_load_at_the_actual_dynamics_boun
         );
     }
 }
+
+#[test]
+fn ground_effect_tail_induced_drag_increment_at_the_comparison_state() {
+    use birdman_game_core::{
+        BodyVector, FlightState, HybridAerodynamicLoad, NedPoint, NedVector, TailIncidence,
+        UnitQuaternion, WindField,
+    };
+
+    // Same-state comparison against birdman-sim-physics: the registered
+    // aircraft at datum height 1.5 m, level attitude, no wind, forward
+    // speed 9.25 m/s, air density 1.15 kg/m3 (the registered trim
+    // density), elevator incidence -0.1 rad against neutral. Each tail
+    // strip derives its surface-effect factor from its own height and
+    // its surface's projected span, so the tail induced-drag increment
+    // is about 2.192 N; the previous shared main-wing factor gave a
+    // materially smaller increment at this height.
+    let definition = playable_aircraft().unwrap();
+    assert_eq!(definition.document().trim.air_density_kg_m3, 1.15);
+    let surfaces = definition.surfaces().unwrap();
+    let load = HybridAerodynamicLoad::try_new(
+        HybridModel::try_new(definition.polar().unwrap(), &surfaces).unwrap(),
+        1.15,
+        WindField::uniform(NedVector::zero()),
+    )
+    .unwrap();
+    let state = FlightState::try_new(
+        NedPoint::try_new(0.0, 0.0, -1.5).unwrap(),
+        NedVector::try_new(9.25, 0.0, 0.0).unwrap(),
+        UnitQuaternion::IDENTITY,
+        BodyVector::zero(),
+        definition.trim().unwrap().pilot_position_m(),
+        0.0,
+    )
+    .unwrap();
+    let neutral = load
+        .evaluate_hybrid(&state, TailIncidence::neutral())
+        .unwrap();
+    let deflected = load
+        .evaluate_hybrid(&state, TailIncidence::try_new(-0.1, 0.0).unwrap())
+        .unwrap();
+    let induced_increment =
+        deflected.drag_breakdown().induced_newtons() - neutral.drag_breakdown().induced_newtons();
+    assert!(
+        (induced_increment - 2.192).abs() < 1.0e-3,
+        "tail induced drag increment {induced_increment} N"
+    );
+    // Force and moment at the same state: with level forward flow the
+    // whole increment force x component is the induced-drag increment,
+    // and the pitch moment increment is about 122.777 N m.
+    let force = deflected
+        .total_wrench()
+        .force_body_newtons()
+        .minus(neutral.total_wrench().force_body_newtons())
+        .unwrap()
+        .components();
+    let moment = deflected
+        .total_wrench()
+        .moment_about_datum_newton_meters()
+        .minus(neutral.total_wrench().moment_about_datum_newton_meters())
+        .unwrap()
+        .components();
+    assert!((force[0] + induced_increment).abs() < 1.0e-9);
+    assert!((force[2] - 42.413).abs() < 1.0e-3, "force z {}", force[2]);
+    assert!(force[1].abs() < 1.0e-9 && moment[0].abs() < 1.0e-9 && moment[2].abs() < 1.0e-9);
+    assert!(
+        (moment[1] - 122.777).abs() < 1.0e-3,
+        "pitch moment increment {} N m",
+        moment[1]
+    );
+}

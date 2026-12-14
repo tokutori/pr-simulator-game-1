@@ -605,6 +605,24 @@ fn ground_effect_at_applies_the_table_floor() {
 }
 
 #[test]
+fn height_level_ratio_at_or_above_one_is_rejected() {
+    // The free-air table is itself the slice at height ratio 1.0, so a
+    // level there would duplicate it and zero the interpolation width
+    // to it; levels live in the open interval (0, 1).
+    let rows = [
+        row(-0.1, [0.0, 0.02, 0.03, 0.0, 0.0, 0.0, 0.0]),
+        row(0.1, [1.0, 0.02, 0.03, 0.0, 0.0, 0.0, 0.0]),
+    ];
+    for ratio in [1.0, 1.5] {
+        assert_eq!(
+            StaticPolarHeightLevel::try_new(ratio, &rows).unwrap_err(),
+            AeroError::InvalidPolarTable
+        );
+    }
+    assert!(StaticPolarHeightLevel::try_new(0.999, &rows).is_ok());
+}
+
+#[test]
 fn ground_factor_stays_unapplied_to_level_slices_with_a_floor() {
     let base_rows = [
         row(-0.1, [0.0, 0.02, 0.03, 0.0, 0.0, 0.0, 0.0]),
@@ -645,9 +663,9 @@ fn ground_effect_derivation_applies_no_floor_to_a_levels_table() {
         vector([0.0, 0.0, 0.0]),
     );
     // The floor is a coefficient-path parameter. A levels table derives
-    // the unfloored factor, so the hybrid tail-strip increment that scales
-    // by the derived factor cannot reintroduce the floor into the slice
-    // path; the height ratio still travels for slice selection.
+    // the unfloored factor, so the floor cannot leak into the slice path;
+    // the height ratio still travels for slice selection. Tail strips
+    // derive their own unfloored factor and never see the floor.
     let table = polar(&rows, BodyPoint::origin(), PolarMomentAxes::BodyFrd)
         .with_height_levels(&levels)
         .unwrap()

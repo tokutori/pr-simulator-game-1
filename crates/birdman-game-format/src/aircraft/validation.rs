@@ -496,13 +496,13 @@ fn collect_polar_issues(polar: &AircraftPolarDocument, issues: &mut Vec<Aircraft
             0.0,
             true,
         );
-        if level.height_ratio.is_finite() && level.height_ratio > 1.0 {
+        if level.height_ratio.is_finite() && level.height_ratio >= 1.0 {
             issue(
                 issues,
                 C,
                 &format!("/polar/height_levels/{level_index}/height_ratio"),
                 level.height_ratio,
-                "finite height ratio in (0, 1]",
+                "finite height ratio in (0, 1)",
             );
         }
         if level.rows.len() != polar.rows.len() {

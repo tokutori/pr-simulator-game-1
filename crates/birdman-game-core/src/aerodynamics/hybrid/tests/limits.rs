@@ -68,9 +68,10 @@ fn static_alpha_is_reported_with_the_pre_change_wrench() {
 #[test]
 fn global_beta_is_reported_with_the_pre_change_wrench() {
     let fixture = Fixture::new(4);
-    // The pin reflects the unified surface-effect derivation: at datum
-    // height zero the shared factor is zero for every surface, where the
-    // fin's upper strip previously derived a positive factor of its own.
+    // The pin reflects the per-proxy surface-effect derivation: at datum
+    // height zero the fin's upper strip (height 0.25 m over span 1 m)
+    // derives a positive factor of its own, while the lower strip and
+    // the horizontal surfaces sit at or below the surface.
     let evaluation = evaluate(&fixture, [10.0, 3.0, 0.0], [0.0; 3]);
     assert!(evaluation.limits().contains(HybridLimit::GlobalBeta));
     assert!(
@@ -80,14 +81,14 @@ fn global_beta_is_reported_with_the_pre_change_wrench() {
     );
     assert_eq!(
         evaluation.total_wrench().force_body_newtons().components(),
-        [-3.2806845241552747, -23.568384081414216, -75.88563086628912]
+        [-3.515418778645836, -23.675366723884288, -75.88563086628912]
     );
     assert_eq!(
         evaluation
             .total_wrench()
             .moment_about_datum_newton_meters()
             .components(),
-        [6.0511800090606, 15.926302518787848, 68.15836768850573]
+        [6.024434348443083, 15.984986082410488, 68.42582429468091]
     );
 }
 

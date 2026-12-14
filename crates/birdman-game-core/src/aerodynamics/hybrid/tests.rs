@@ -382,8 +382,11 @@ fn linear_chord_squared_integral_and_area_centroid_are_exact() {
 
 #[test]
 fn quarter_chord_centroid_is_the_projected_area_weighted_mean() {
-    // Strip areas are 3 and 2 (span 2 each, mean chords 1.5 and 1.0), with
-    // quarter-chord midpoints [0.5, -1, 0.25] and [1, 1, 0.5].
+    // Strip areas are 3 and 2 (span 2 each, mean chords 1.5 and 1.0).
+    // Each strip's exact area centroid sits at fraction
+    // t_bar = (c0 + 2 c1) / (3 (c0 + c1)) along the strip: 4/9 for the
+    // tapered strip (point [4/9, -10/9, 2/9]) and 1/2 for the constant
+    // strip (point [1, 1, 0.5]), not at the strip midpoints.
     let sections = [
         section([0.0, -2.0, 0.0], 2.0),
         section([1.0, 0.0, 0.5], 1.0),
@@ -396,12 +399,35 @@ fn quarter_chord_centroid_is_the_projected_area_weighted_mean() {
     )
     .unwrap();
     let centroid = geometry.quarter_chord_centroid().components();
-    near(centroid[0], 0.7, 1.0e-14);
-    near(centroid[1], -0.2, 1.0e-14);
-    near(centroid[2], 0.35, 1.0e-14);
+    near(centroid[0], 2.0 / 3.0, 1.0e-14);
+    near(centroid[1], -4.0 / 15.0, 1.0e-14);
+    near(centroid[2], 1.0 / 3.0, 1.0e-14);
+    // The whole-surface centroid of a single strip equals the strip
+    // proxy's action point, which already used the exact fraction.
+    let single = HybridSurfaceGeometry::try_new(
+        HybridSurfaceRole::MainWing,
+        &sections[..2],
+        PlanformSymmetry::Unrestricted,
+    )
+    .unwrap();
+    let proxy = HybridProxy::try_new(
+        single,
+        [-2.0, 0.0],
+        ElementOrientation::IDENTITY,
+        HybridAnchor::try_new(0.0, 0.0).unwrap(),
+    )
+    .unwrap();
+    for axis in 0..3 {
+        near(
+            single.quarter_chord_centroid().components()[axis],
+            proxy.point().components()[axis],
+            1.0e-14,
+        );
+    }
 
-    // A symmetric dihedral wing keeps its centroid on the centreline, above
-    // the datum by the strips' mean quarter-chord rise.
+    // A symmetric dihedral wing keeps its centroid on the centreline.
+    // Each strip's centroid fraction (7/12 and 5/12) puts its point at
+    // z = -5/24, above the datum by less than the midpoint mean -0.25.
     let sections = [
         section([0.0, -2.0, -0.5], 0.5),
         section([0.0, 0.0, 0.0], 1.5),
@@ -416,7 +442,7 @@ fn quarter_chord_centroid_is_the_projected_area_weighted_mean() {
     let centroid = geometry.quarter_chord_centroid().components();
     near(centroid[0], 0.0, 1.0e-14);
     near(centroid[1], 0.0, 1.0e-14);
-    near(centroid[2], -0.25, 1.0e-14);
+    near(centroid[2], -5.0 / 24.0, 1.0e-14);
 }
 
 #[test]
@@ -697,13 +723,18 @@ fn tail_actual_loads_at_uniform_reference_are_distinct_from_zero_increment() {
         .unwrap();
     assert_eq!(evaluation.increment(), Wrench::zero());
     let [horizontal, vertical] = evaluation.tail_wrenches().map(Option::unwrap);
-    // One factor serves every surface: the main wing's representative point
-    // sits at the datum height 0.5 m over the table span 4 m. The tail and
-    // fin no longer derive factors from their own heights and spans.
-    let horizontal_ground = GroundEffect::from_height_above_surface(0.5, 4.0)
+    // Datum height 0.5 m: horizontal strips sit 0.5 m over span 2 m; the fin
+    // strips sit 0.75 m and 0.25 m over span 1 m and average.
+    let horizontal_ground = GroundEffect::from_height_above_surface(0.5, 2.0)
         .unwrap()
         .factor();
-    let vertical_ground = horizontal_ground;
+    let vertical_ground = 0.5
+        * (GroundEffect::from_height_above_surface(0.75, 1.0)
+            .unwrap()
+            .factor()
+            + GroundEffect::from_height_above_surface(0.25, 1.0)
+                .unwrap()
+                .factor());
     let horizontal_cl = 0.4 - (4.0 * core::f64::consts::PI / 3.0) * 0.02;
     let horizontal_cd = 0.00385
         + horizontal_ground * horizontal_cl * horizontal_cl / (core::f64::consts::PI * 4.0 * 0.7);
@@ -825,11 +856,9 @@ fn tail_drag_survives_opposite_lift_and_uniform_strip_splitting() {
     let speed = libm::sqrt(100.25);
     let angle = libm::atan2(0.5, 10.0);
     let cl = slope * angle;
-    // The isolated model has no main wing, so the shared factor comes from
-    // the datum origin: 0.125 m over the table span 4 m gives factor 0.2.
-    // The tail's own span 2 m no longer derives a separate factor.
-    let ground = GroundEffect::from_height_above_surface(0.125, 4.0).unwrap();
-    near(ground.factor(), 0.2, 1.0e-15);
+    // Both strips sit 0.125 m above the surface over span 2 m: factor 1/2.
+    let ground = GroundEffect::from_height_above_surface(0.125, 2.0).unwrap();
+    assert_eq!(ground.factor(), 0.5);
     let induced =
         ground.factor() * cl * cl / (core::f64::consts::PI * geometry.aspect_ratio() * 0.7);
     let pressure_area = 0.5 * 1.2 * speed * speed * geometry.projected_area_m2();
@@ -995,13 +1024,18 @@ fn tail_pitch_and_fin_yaw_damping_converge_to_independent_small_disturbance_orac
     let fixture = Fixture::new(4);
     let tail_slope = 4.0 * core::f64::consts::PI / 3.0;
     let fin_slope = core::f64::consts::PI;
-    // Datum height 0.5 m (isolated_increment): an isolated model has no
-    // main wing, so the shared factor comes from the datum origin over the
-    // table span 4 m, for the tail and the fin alike.
-    let tail_ground = GroundEffect::from_height_above_surface(0.5, 4.0)
+    // Datum height 0.5 m (isolated_increment): tail strips share one factor;
+    // fin strips sit 0.75 m and 0.25 m over span 1 m and average.
+    let tail_ground = GroundEffect::from_height_above_surface(0.5, 2.0)
         .unwrap()
         .factor();
-    let fin_ground = tail_ground;
+    let fin_ground = 0.5
+        * (GroundEffect::from_height_above_surface(0.75, 1.0)
+            .unwrap()
+            .factor()
+            + GroundEffect::from_height_above_surface(0.25, 1.0)
+                .unwrap()
+                .factor());
     for (surface, component, slope, aspect_ratio, lever, area, rate_scale, normalization, ground) in [
         (
             1,
@@ -1087,11 +1121,13 @@ fn fin_beta_restoration_and_physical_tail_incidence_have_independent_signs() {
         let yaw = positive.moment_about_datum_newton_meters().components()[2];
         assert!(side < 0.0 && yaw > 0.0);
         let slope = core::f64::consts::PI;
-        // The fin shares the one factor: datum height 0.5 m over the table
-        // span 4 m, as in the isolated-model derivation.
-        let fin_ground = GroundEffect::from_height_above_surface(0.5, 4.0)
-            .unwrap()
-            .factor();
+        let fin_ground = 0.5
+            * (GroundEffect::from_height_above_surface(0.75, 1.0)
+                .unwrap()
+                .factor()
+                + GroundEffect::from_height_above_surface(0.25, 1.0)
+                    .unwrap()
+                    .factor());
         let induced = fin_ground / (core::f64::consts::PI * 2.0 * 0.7);
         let cl0 = 0.4 - slope * 0.02;
         let mean_drag = 0.00385 + induced * (cl0 * cl0 + slope * slope * width * width);

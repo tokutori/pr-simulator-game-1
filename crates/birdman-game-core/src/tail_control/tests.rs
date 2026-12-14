@@ -191,6 +191,60 @@ fn pid_uses_current_integral_and_only_admitted_time_for_next_integral() {
 }
 
 #[test]
+fn upstream_rate_target_bound_does_not_stop_inner_integral() {
+    // Counterexample: demanded q = 0.20 rad/s, target bound 0.10 rad/s,
+    // observed q = 0, inner Kp = 0, Ki = 1, Kd = 0, dt = 0.01 s. The
+    // inner stage tracks the bounded target, so its integral must grow
+    // by Ki * (0.10 - 0) * dt = 0.001 even though the upstream demand
+    // was truncated.
+    let bounded_profile = |pitch: PitchController| {
+        TailControlProfile::try_new(
+            pitch,
+            YawController::Rate {
+                rate: pid(0.0, 0.0, 0.0),
+            },
+            [[-0.2, 0.2]; 2],
+            [[-0.10, 0.10], [-1.0, 1.0]],
+            1.0,
+            ControllerReference::try_new(0.0, 10.0).unwrap(),
+        )
+        .unwrap()
+    };
+    let direct = evaluated(
+        TailControllerState::initial(None),
+        bounded_profile(PitchController::Rate {
+            rate: pid(0.0, 1.0, 0.0),
+        }),
+        ControlMode::Automatic,
+        TailPilotIntent::try_new(0.0, 0.0).unwrap(),
+        TailRateTarget::try_new(0.20, 0.0).unwrap(),
+        observation(0.0, 0.0, None),
+    )
+    .admitted_state(0.01)
+    .unwrap();
+    assert!((direct.stages()[3].integral() - 0.001).abs() < 1e-15);
+
+    // The same bound is downstream of the attitude stage, so it still
+    // stops the attitude integral while the inner integral accumulates.
+    let cascaded = evaluated(
+        TailControllerState::initial(None),
+        bounded_profile(PitchController::AttitudeRate {
+            attitude: pid(1.0, 1.0, 0.0),
+            rate: pid(0.0, 1.0, 0.0),
+            pitch_offset_bounds_rad: [-0.5, 0.5],
+        }),
+        ControlMode::Automatic,
+        TailPilotIntent::try_new(0.4, 0.0).unwrap(),
+        TailRateTarget::try_new(0.0, 0.0).unwrap(),
+        observation(0.0, 0.0, Some([0.0; 3])),
+    )
+    .admitted_state(0.01)
+    .unwrap();
+    assert_eq!(cascaded.stages()[1].integral(), 0.0);
+    assert!((cascaded.stages()[3].integral() - 0.001).abs() < 1e-15);
+}
+
+#[test]
 fn selected_authority_and_asymmetric_usage_ranges_control_manual_and_rate_p() {
     let selected = profile(
         PitchController::Rate {
@@ -360,6 +414,67 @@ fn euler_cascade_contributions_recover_requested_pitch_and_heading_rates() {
     .admitted_state(0.1)
     .unwrap();
     assert!((released.stages()[1].integral() - 0.005).abs() < 1e-14);
+}
+
+#[test]
+fn mixed_euler_and_body_rate_axes_solve_the_joint_kinematics() {
+    // Counterexample: roll phi = 30 degrees, pitch attitude demand
+    // theta_dot* = 0.1 rad/s, yaw body-rate demand r* = 0. The joint
+    // solution of q cos(phi) - r sin(phi) = 0.1 and r = 0 is
+    // (q, r) = (0.1 / cos(30 deg), 0) = (0.11547..., 0); superposing
+    // contributions would give (0.0866, -0.05) and satisfy neither.
+    let roll = core::f64::consts::PI / 6.0;
+    let attitude_pitch = profile(
+        PitchController::AttitudeRate {
+            attitude: pid(1.0, 0.0, 0.0),
+            rate: pid(1.0, 0.0, 0.0),
+            pitch_offset_bounds_rad: [-0.5, 0.5],
+        },
+        YawController::Rate {
+            rate: pid(1.0, 0.0, 0.0),
+        },
+        1.0,
+    );
+    let result = evaluated(
+        TailControllerState::initial(None),
+        attitude_pitch,
+        ControlMode::Automatic,
+        TailPilotIntent::try_new(0.2, 0.0).unwrap(),
+        TailRateTarget::try_new(0.0, 0.0).unwrap(),
+        observation(0.0, 0.0, Some([roll, 0.0, 0.0])),
+    );
+    let q = -result.incidence().elevator_rad();
+    let r = -result.incidence().rudder_rad();
+    assert!((q - 0.1 / libm::cos(roll)).abs() < 1e-14, "q = {q}");
+    assert!(r.abs() < 1e-14, "r = {r}");
+    assert!((q * libm::cos(roll) - r * libm::sin(roll) - 0.1).abs() < 1e-14);
+
+    // The opposite mixture: q* = 0 with heading demand psi_dot* = 0.1
+    // at theta = 0 gives (q, r) = (0, 0.1 / cos(30 deg)).
+    let heading_yaw = profile(
+        PitchController::Rate {
+            rate: pid(1.0, 0.0, 0.0),
+        },
+        YawController::HeadingRate {
+            heading: pid(1.0, 0.0, 0.0),
+            rate: pid(1.0, 0.0, 0.0),
+            heading_rate_bounds_rad_per_second: [-0.2, 0.2],
+        },
+        1.0,
+    );
+    let result = evaluated(
+        TailControllerState::initial(Some(0.1)),
+        heading_yaw,
+        ControlMode::Automatic,
+        TailPilotIntent::try_new(0.0, 0.0).unwrap(),
+        TailRateTarget::try_new(0.0, 0.0).unwrap(),
+        observation(0.0, 0.0, Some([roll, 0.0, 0.0])),
+    );
+    let q = -result.incidence().elevator_rad();
+    let r = -result.incidence().rudder_rad();
+    assert!(q.abs() < 1e-14, "q = {q}");
+    assert!((r - 0.1 / libm::cos(roll)).abs() < 1e-14, "r = {r}");
+    assert!((q * libm::sin(roll) + r * libm::cos(roll) - 0.1).abs() < 1e-14);
 }
 
 #[test]
