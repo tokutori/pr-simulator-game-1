@@ -278,6 +278,7 @@ pub fn update_game_ui(
                 next.technical_open = false;
                 next.result_tab = GameUiResultTab::Summary;
                 next.analysis_time_seconds = 0.0;
+                next.reference_toggles = [false; 4];
                 next.pause_overlay = GameUiPauseOverlay::Menu;
             }
             effects.push(GameUiEffect::Session { command });
@@ -286,6 +287,13 @@ pub fn update_game_ui(
         GameUiAction::ToggleTechnical {} => next.technical_open = !state.technical_open,
         GameUiAction::SetResultTab { tab } => next.result_tab = tab,
         GameUiAction::SetAnalysisChart { chart } => next.analysis_chart = chart,
+        GameUiAction::ToggleReference { reference } => {
+            let enabled = !state.reference_enabled(reference);
+            next.reference_toggles[reference.index()] = enabled;
+            if enabled {
+                effects.push(GameUiEffect::Reference { reference });
+            }
+        }
         GameUiAction::SetPauseOverlay { overlay } => next.pause_overlay = overlay,
         GameUiAction::SetReplayView { view } => next.replay_view = view,
         GameUiAction::SetFlightCamera { camera } => next.flight_camera = camera,

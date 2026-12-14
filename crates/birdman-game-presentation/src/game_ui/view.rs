@@ -1723,6 +1723,11 @@ fn analysis(
             "角速度",
         ),
         (
+            GameUiAnalysisChart::PitchAngularAcceleration,
+            "game-analysis-pitch-angular-acceleration",
+            "ピッチ角加速度",
+        ),
+        (
             GameUiAnalysisChart::Acceleration,
             "game-analysis-acceleration",
             "加速度",
@@ -1753,6 +1758,11 @@ fn analysis(
             "抗力内訳",
         ),
         (
+            GameUiAnalysisChart::ElevatorAngle,
+            "game-analysis-elevator-angle",
+            "昇降舵角",
+        ),
+        (
             GameUiAnalysisChart::KineticEnergy,
             "game-analysis-kinetic-energy",
             "運動エネルギー",
@@ -1761,6 +1771,11 @@ fn analysis(
             GameUiAnalysisChart::EnergyBalance,
             "game-analysis-energy-balance",
             "エネルギー収支",
+        ),
+        (
+            GameUiAnalysisChart::EnergyHeight,
+            "game-analysis-energy-height",
+            "エネルギー高度",
         ),
         (
             GameUiAnalysisChart::EnergyLossRate,
@@ -1810,6 +1825,43 @@ fn analysis(
             },
         );
     }
+    // Reference overlays belong to the player's own flight; archived
+    // playback cannot restore its launch conditions and shows none.
+    let reference_available = context.record.is_some() && context.archived_identity.is_none();
+    if reference_available {
+        menu.section("analysis-reference", "参照曲線", GameUiSectionLayout::Row);
+        for reference in birdman_game_app::application::ReferenceController::ALL {
+            let slug = match reference {
+                birdman_game_app::application::ReferenceController::Bundled {
+                    controller: birdman_game_format::controller::BundledControllerKind::DefaultRate,
+                } => "default-rate",
+                birdman_game_app::application::ReferenceController::Bundled {
+                    controller:
+                        birdman_game_format::controller::BundledControllerKind::AutopilotSlew010,
+                } => "autopilot-slew010",
+                birdman_game_app::application::ReferenceController::Bundled {
+                    controller:
+                        birdman_game_format::controller::BundledControllerKind::AutopilotExp06G0110,
+                } => "autopilot-exp06-g0110",
+                birdman_game_app::application::ReferenceController::HandsOff {} => "hands-off",
+            };
+            menu.push(
+                &format!("game-analysis-reference-{slug}"),
+                reference.label(),
+                context.platform.analysis_available,
+                "analysis",
+                GameUiControlContent::Button {
+                    action: GameUiAction::ToggleReference { reference },
+                    presentation: GameUiButtonPresentation::Choice {
+                        group: "analysis-reference".to_owned(),
+                        group_label: String::new(),
+                        selected: state.reference_enabled(reference),
+                        description: String::new(),
+                    },
+                },
+            );
+        }
+    }
     if let Some(record) = context.record {
         let duration = record.duration_seconds().map_err(GameUiError::Record)?;
         let time = if replay {
@@ -1820,6 +1872,16 @@ fn analysis(
         } else {
             state.analysis_time_seconds.min(duration)
         };
+        let references: Vec<_> = if reference_available {
+            context
+                .reference_records
+                .iter()
+                .filter(|(reference, _)| state.reference_enabled(*reference))
+                .map(|(reference, record)| (*reference, *record))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut plot = super::chart::record_chart(
             record,
             effective,
@@ -1827,6 +1889,7 @@ fn analysis(
             context.platform.chart_extent,
             context.platform.viewport.root_font_size,
             context.record_aircraft,
+            &references,
         )?;
         let sample = record
             .sample_at_seconds(time)
@@ -1850,14 +1913,17 @@ fn analysis(
                 GameUiAnalysisChart::Speed => "対気速度・対地速度",
                 GameUiAnalysisChart::Attitude => "姿勢角の推移",
                 GameUiAnalysisChart::AngularVelocity => "角速度の推移",
+                GameUiAnalysisChart::PitchAngularAcceleration => "ピッチ角加速度の推移（推定）",
                 GameUiAnalysisChart::Acceleration => "加速度の推移（推定）",
                 GameUiAnalysisChart::FlowAngles => "迎え角・横滑り角の推移",
                 GameUiAnalysisChart::TailTorque => "尾翼モーメントの推移",
                 GameUiAnalysisChart::InputHistory => "入力履歴",
                 GameUiAnalysisChart::CenterOfGravity => "重心位置の推移",
                 GameUiAnalysisChart::DragBreakdown => "抗力内訳の推移",
+                GameUiAnalysisChart::ElevatorAngle => "昇降舵角の推移",
                 GameUiAnalysisChart::KineticEnergy => "運動エネルギーの推移",
                 GameUiAnalysisChart::EnergyBalance => "エネルギー収支の推移",
+                GameUiAnalysisChart::EnergyHeight => "エネルギー高度の推移",
                 GameUiAnalysisChart::EnergyLossRate => "エネルギー損失率の推移",
                 GameUiAnalysisChart::SinkAndGlide => "沈降速度・滑空比の推移",
                 GameUiAnalysisChart::LoadFactor => "荷重倍数の推移",

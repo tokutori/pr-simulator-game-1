@@ -14,9 +14,10 @@ use birdman_game_core::{
     GameSessionError, Gravity, HybridLimits, PauseReason, SessionPhase, SessionSnapshot,
     TailFlightTickInput,
 };
+use birdman_game_format::controller::BundledControllerKind;
 use birdman_game_format::{
-    DifficultyPreset, DifficultySettings, FlightRecordTailIdentityDocument, InformationLevel,
-    WeatherClass,
+    AssistanceLevel, DifficultyPreset, DifficultySettings, FlightRecordTailIdentityDocument,
+    InformationLevel, WeatherClass,
 };
 
 /// Readiness of resources owned by the platform adapter.
@@ -42,6 +43,107 @@ pub enum AngleOfAttackProtection {
     External,
     /// Recorded execution is unknown, so guard applicability is unknown.
     Unknown,
+}
+
+/// Reference flight selectable for overlay on the result analysis charts.
+///
+/// A reference flight is generated under the player flight's aircraft,
+/// weather and seed with neutral input. Bundled controllers fly with
+/// Automatic assistance; hands-off flies Manual with zero intent, zero
+/// rate target and the pilot position held at its trim position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReferenceController {
+    /// One bundled controller document flown with Automatic assistance.
+    Bundled {
+        /// Bundled controller to fly.
+        controller: BundledControllerKind,
+    },
+    /// Manual flight with neutral input and held pilot position, prepared
+    /// with the bundled default controller document's structural limits
+    /// and angle-of-attack guard.
+    HandsOff {},
+}
+
+impl ReferenceController {
+    /// Every reference in result-analysis presentation order.
+    pub const ALL: [Self; 4] = [
+        Self::Bundled {
+            controller: BundledControllerKind::DefaultRate,
+        },
+        Self::Bundled {
+            controller: BundledControllerKind::AutopilotSlew010,
+        },
+        Self::Bundled {
+            controller: BundledControllerKind::AutopilotExp06G0110,
+        },
+        Self::HandsOff {},
+    ];
+
+    /// Shared presentation label naming this reference.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Bundled {
+                controller: BundledControllerKind::DefaultRate,
+            } => "既定 rate",
+            Self::Bundled {
+                controller: BundledControllerKind::AutopilotSlew010,
+            } => "オートパイロット slew010",
+            Self::Bundled {
+                controller: BundledControllerKind::AutopilotExp06G0110,
+            } => "オートパイロット exp06-g0110",
+            Self::HandsOff {} => "hands-off",
+        }
+    }
+
+    /// Stable index into [`Self::ALL`], used for toggle and cache slots.
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Bundled {
+                controller: BundledControllerKind::DefaultRate,
+            } => 0,
+            Self::Bundled {
+                controller: BundledControllerKind::AutopilotSlew010,
+            } => 1,
+            Self::Bundled {
+                controller: BundledControllerKind::AutopilotExp06G0110,
+            } => 2,
+            Self::HandsOff {} => 3,
+        }
+    }
+
+    /// Assistance axis of the generated reference flight.
+    const fn assistance(self) -> AssistanceLevel {
+        match self {
+            Self::Bundled { .. } => AssistanceLevel::Strong,
+            Self::HandsOff {} => AssistanceLevel::Manual,
+        }
+    }
+
+    /// Bundled document the reference flight is prepared with.
+    const fn bundled_kind(self) -> BundledControllerKind {
+        match self {
+            Self::Bundled { controller } => controller,
+            Self::HandsOff {} => BundledControllerKind::DefaultRate,
+        }
+    }
+}
+
+/// Conditions identifying one generated reference flight. A cached record
+/// is reused only while the selected aircraft, weather and seed match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ReferenceConditions {
+    aircraft_identity: [u8; 32],
+    weather: WeatherClass,
+    seed: u64,
+}
+
+/// One reference slot: the conditions attempted and the generated record,
+/// absent when generation failed under those conditions.
+struct ReferenceCache {
+    conditions: Option<ReferenceConditions>,
+    record: Option<FlightRecord>,
 }
 
 /// External availability causes; user-requested Manual pause is a command.
@@ -154,6 +256,7 @@ pub struct ApplicationSession {
     display_settings: crate::display_settings::DisplaySettings,
     prepared: Option<PreparedFlight>,
     attract: Option<AttractMetadata>,
+    references: [Option<ReferenceCache>; 4],
     archived: Option<ArchiveMetadata>,
     record_source_id: Option<RecordSourceId>,
     flight_clock: crate::flight_clock::FlightFrameClock,
@@ -214,6 +317,7 @@ impl ApplicationSession {
             display_settings: crate::display_settings::DisplaySettings::default(),
             prepared: None,
             attract: None,
+            references: [None, None, None, None],
             archived: None,
             record_source_id: Some(RecordSourceId(0)),
             flight_clock: crate::flight_clock::FlightFrameClock::default(),
@@ -288,6 +392,7 @@ impl ApplicationSession {
         self.refresh_controller_pair();
         self.prepared = None;
         self.attract = None;
+        self.references = [None, None, None, None];
         Ok(())
     }
 
@@ -621,6 +726,7 @@ impl ApplicationSession {
                     self.seed,
                 )?;
                 self.prepared = None;
+                self.references = [None, None, None, None];
                 return Ok(());
             }
         };
@@ -867,6 +973,66 @@ impl ApplicationSession {
         Some((selected.definition().aircraft(), gravity))
     }
 
+    /// Conditions a reference flight generated now would fly under.
+    fn reference_conditions(&self) -> Option<ReferenceConditions> {
+        Some(ReferenceConditions {
+            aircraft_identity: self.aircraft().ok()?.identity(),
+            weather: self.difficulty.weather(),
+            seed: self.seed,
+        })
+    }
+
+    /// Generates and caches one reference flight on first request under the
+    /// current aircraft, weather and seed.
+    ///
+    /// The reference flies the selected aircraft with the player flight's
+    /// weather and seed, Automatic assistance for a bundled controller or
+    /// Manual for hands-off, and neutral input throughout. Generation
+    /// failure leaves the slot empty under those conditions; the caller
+    /// presents the chart without that series. Changing the aircraft or
+    /// the difficulty selection discards every cached reference.
+    pub fn ensure_reference_record(&mut self, reference: ReferenceController) {
+        let conditions = self.reference_conditions();
+        let slot = &mut self.references[reference.index()];
+        if slot
+            .as_ref()
+            .is_some_and(|cache| cache.conditions == conditions)
+        {
+            return;
+        }
+        let record = conditions.and_then(|_| self.build_reference_record(reference).ok());
+        self.references[reference.index()] = Some(ReferenceCache { conditions, record });
+    }
+
+    fn build_reference_record(
+        &self,
+        reference: ReferenceController,
+    ) -> Result<FlightRecord, ApplicationError> {
+        let aircraft = self.aircraft().map_err(|cause| {
+            ApplicationError::Preparation(crate::HybridSessionPreparationError::Aircraft(cause))
+        })?;
+        let controller = crate::SelectedController::from_bundled(reference.bundled_kind())
+            .map_err(|cause| {
+                ApplicationError::Preparation(crate::HybridSessionPreparationError::Controller(
+                    crate::ControllerPreparationError::Document(cause),
+                ))
+            })?;
+        let difficulty = self.difficulty.with_assistance(reference.assistance());
+        let input = neutral_flight_input()?;
+        build_flight_record(aircraft, &controller, difficulty, self.seed, |_| Ok(input))
+            .map(|(record, _)| record)
+    }
+
+    /// Borrows a generated reference record while its conditions still
+    /// match the selected aircraft, weather and seed.
+    pub fn reference_record(&self, reference: ReferenceController) -> Option<&FlightRecord> {
+        let cache = self.references[reference.index()].as_ref()?;
+        if cache.conditions != self.reference_conditions() {
+            return None;
+        }
+        cache.record.as_ref()
+    }
+
     /// Executes an admitted query or clock effect on the retained record source.
     pub fn execute_record(&mut self, command: RecordCommand) -> Result<(), ApplicationError> {
         match command {
@@ -967,10 +1133,10 @@ impl ApplicationSession {
     }
 }
 
-/// Generation-side bound for the demo record; the demo flight itself ends
-/// by water contact long before this bound, which only stops a pathological
-/// generation loop. It is not a flight limit.
-const DEMO_RECORD_GENERATION_MAX_TICKS: u64 = 30_000;
+/// Generation-side bound for a generated record; the generated flight
+/// itself ends by water contact long before this bound, which only stops
+/// a pathological generation loop. It is not a flight limit.
+const GENERATED_RECORD_MAX_TICKS: u64 = 30_000;
 
 fn build_demo_record(
     aircraft: &crate::SelectedAircraft,
@@ -979,6 +1145,22 @@ fn build_demo_record(
     let difficulty = crate::default_difficulty(ControlMode::Automatic)
         .with_information(InformationLevel::Minimal)
         .with_weather(WeatherClass::Calm);
+    build_flight_record(aircraft, controller, difficulty, 0xD3A0, |elapsed| {
+        demo_flight_input(elapsed)
+    })
+}
+
+/// Flies one complete generated flight from launch to finalization under
+/// explicit conditions and a per-tick input profile, returning its record.
+/// The demonstration and the result-analysis references share this skeleton;
+/// only their conditions and input profiles differ.
+fn build_flight_record(
+    aircraft: &crate::SelectedAircraft,
+    controller: &crate::SelectedController,
+    difficulty: DifficultySettings,
+    seed: u64,
+    input: impl Fn(f64) -> Result<TailFlightTickInput, ApplicationError>,
+) -> Result<(FlightRecord, AttractMetadata), ApplicationError> {
     let mut builder = GameSession::new();
     builder.open_setup().map_err(ApplicationError::Session)?;
     let mut prepared = commands::prepare_flight(
@@ -986,7 +1168,7 @@ fn build_demo_record(
         aircraft,
         controller,
         difficulty,
-        0xD3A0,
+        seed,
         &mut Default::default(),
         0.0,
     )?;
@@ -1011,8 +1193,8 @@ fn build_demo_record(
     let loads = prepared
         .loads(aircraft.definition(), &surfaces, &height_levels)
         .map_err(ApplicationError::Session)?;
-    for tick in 0..DEMO_RECORD_GENERATION_MAX_TICKS {
-        let input = demo_flight_input(tick as f64 / f64::from(birdman_game_core::PHYSICS_HZ))?;
+    for tick in 0..GENERATED_RECORD_MAX_TICKS {
+        let input = input(tick as f64 / f64::from(birdman_game_core::PHYSICS_HZ))?;
         if let Err(error) = prepared.advance(&mut builder, aircraft.definition(), input, &loads)
             && builder.snapshot().phase() != SessionPhase::Result
         {
@@ -1040,6 +1222,17 @@ fn build_demo_record(
             record_identity: prepared.record_identity,
             difficulty,
         },
+    ))
+}
+
+/// Neutral reference input: zero intent, zero rate target, pilot position
+/// held at its trim position.
+fn neutral_flight_input() -> Result<TailFlightTickInput, ApplicationError> {
+    use birdman_game_core::{TailPilotIntent, TailPilotPositionCommand, TailRateTarget};
+    Ok(TailFlightTickInput::new(
+        TailPilotIntent::try_new(0.0, 0.0).map_err(ApplicationError::Input)?,
+        TailRateTarget::try_new(0.0, 0.0).map_err(ApplicationError::Input)?,
+        TailPilotPositionCommand::Hold,
     ))
 }
 

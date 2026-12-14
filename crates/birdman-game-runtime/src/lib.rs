@@ -1489,6 +1489,11 @@ impl LocalRuntime {
                         .execute_record(action)
                         .map_err(ApplicationRuntimeError::Application)?;
                 }
+                GameUiEffect::Reference { reference } => {
+                    self.authority
+                        .application
+                        .ensure_reference_record(reference);
+                }
                 GameUiEffect::Platform {
                     command:
                         _command @ (GameUiPlatformCommand::SetScreenRenderScale { .. }
