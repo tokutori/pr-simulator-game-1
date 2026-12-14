@@ -646,13 +646,17 @@ impl ApplicationAuthority {
                 .controller()
                 .ok()
                 .map(|selected| selected.document().shared_authority),
-            controller_effective_authority: self.application.display_control_mode().map(|mode| {
-                match mode {
-                    birdman_game_core::ControlMode::Manual => 0.0,
-                    birdman_game_core::ControlMode::Shared(authority) => authority.value(),
-                    birdman_game_core::ControlMode::Automatic => 1.0,
-                }
-            }),
+            controller_effective_authority: self.application.display_control_mode().and_then(
+                |mode| match mode {
+                    birdman_game_core::ControlMode::Manual => Some(0.0),
+                    // Assist adds damping instead of blending; it has no
+                    // FBW authority fraction to display.
+                    birdman_game_core::ControlMode::Assist => None,
+                    birdman_game_core::ControlMode::Shared(authority) => Some(authority.value()),
+                    birdman_game_core::ControlMode::Automatic => Some(1.0),
+                },
+            ),
+            angle_of_attack_protection: self.application.display_angle_of_attack_protection(),
             aircraft_replay_available: self.application.replay_available(),
             representative_position_ned_m: self
                 .application

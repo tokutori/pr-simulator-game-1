@@ -192,6 +192,60 @@ fn pid_uses_current_integral_and_only_admitted_time_for_next_integral() {
 }
 
 #[test]
+fn upstream_rate_target_bound_does_not_stop_inner_integral() {
+    // Counterexample: demanded q = 0.20 rad/s, target bound 0.10 rad/s,
+    // observed q = 0, inner Kp = 0, Ki = 1, Kd = 0, dt = 0.01 s. The
+    // inner stage tracks the bounded target, so its integral must grow
+    // by Ki * (0.10 - 0) * dt = 0.001 even though the upstream demand
+    // was truncated.
+    let bounded_profile = |pitch: PitchController| {
+        TailControlProfile::try_new(
+            pitch,
+            YawController::Rate {
+                rate: pid(0.0, 0.0, 0.0),
+            },
+            [[-0.2, 0.2]; 2],
+            [[-0.10, 0.10], [-1.0, 1.0]],
+            1.0,
+            ControllerReference::try_new(0.0, 10.0).unwrap(),
+        )
+        .unwrap()
+    };
+    let direct = evaluated(
+        TailControllerState::initial(None),
+        bounded_profile(PitchController::Rate {
+            rate: pid(0.0, 1.0, 0.0),
+        }),
+        ControlMode::Automatic,
+        TailPilotIntent::try_new(0.0, 0.0).unwrap(),
+        TailRateTarget::try_new(0.20, 0.0).unwrap(),
+        observation(0.0, 0.0, None),
+    )
+    .admitted_state(0.01)
+    .unwrap();
+    assert!((direct.stages()[3].integral() - 0.001).abs() < 1e-15);
+
+    // The same bound is downstream of the attitude stage, so it still
+    // stops the attitude integral while the inner integral accumulates.
+    let cascaded = evaluated(
+        TailControllerState::initial(None),
+        bounded_profile(PitchController::AttitudeRate {
+            attitude: pid(1.0, 1.0, 0.0),
+            rate: pid(0.0, 1.0, 0.0),
+            pitch_offset_bounds_rad: [-0.5, 0.5],
+        }),
+        ControlMode::Automatic,
+        TailPilotIntent::try_new(0.4, 0.0).unwrap(),
+        TailRateTarget::try_new(0.0, 0.0).unwrap(),
+        observation(0.0, 0.0, Some([0.0; 3])),
+    )
+    .admitted_state(0.01)
+    .unwrap();
+    assert_eq!(cascaded.stages()[1].integral(), 0.0);
+    assert!((cascaded.stages()[3].integral() - 0.001).abs() < 1e-15);
+}
+
+#[test]
 fn selected_authority_and_asymmetric_usage_ranges_control_manual_and_rate_p() {
     let selected = profile(
         PitchController::Rate {
@@ -361,6 +415,67 @@ fn euler_cascade_contributions_recover_requested_pitch_and_heading_rates() {
     .admitted_state(0.1)
     .unwrap();
     assert!((released.stages()[1].integral() - 0.005).abs() < 1e-14);
+}
+
+#[test]
+fn mixed_euler_and_body_rate_axes_solve_the_joint_kinematics() {
+    // Counterexample: roll phi = 30 degrees, pitch attitude demand
+    // theta_dot* = 0.1 rad/s, yaw body-rate demand r* = 0. The joint
+    // solution of q cos(phi) - r sin(phi) = 0.1 and r = 0 is
+    // (q, r) = (0.1 / cos(30 deg), 0) = (0.11547..., 0); superposing
+    // contributions would give (0.0866, -0.05) and satisfy neither.
+    let roll = core::f64::consts::PI / 6.0;
+    let attitude_pitch = profile(
+        PitchController::AttitudeRate {
+            attitude: pid(1.0, 0.0, 0.0),
+            rate: pid(1.0, 0.0, 0.0),
+            pitch_offset_bounds_rad: [-0.5, 0.5],
+        },
+        YawController::Rate {
+            rate: pid(1.0, 0.0, 0.0),
+        },
+        1.0,
+    );
+    let result = evaluated(
+        TailControllerState::initial(None),
+        attitude_pitch,
+        ControlMode::Automatic,
+        TailPilotIntent::try_new(0.2, 0.0).unwrap(),
+        TailRateTarget::try_new(0.0, 0.0).unwrap(),
+        observation(0.0, 0.0, Some([roll, 0.0, 0.0])),
+    );
+    let q = -result.incidence().elevator_rad();
+    let r = -result.incidence().rudder_rad();
+    assert!((q - 0.1 / libm::cos(roll)).abs() < 1e-14, "q = {q}");
+    assert!(r.abs() < 1e-14, "r = {r}");
+    assert!((q * libm::cos(roll) - r * libm::sin(roll) - 0.1).abs() < 1e-14);
+
+    // The opposite mixture: q* = 0 with heading demand psi_dot* = 0.1
+    // at theta = 0 gives (q, r) = (0, 0.1 / cos(30 deg)).
+    let heading_yaw = profile(
+        PitchController::Rate {
+            rate: pid(1.0, 0.0, 0.0),
+        },
+        YawController::HeadingRate {
+            heading: pid(1.0, 0.0, 0.0),
+            rate: pid(1.0, 0.0, 0.0),
+            heading_rate_bounds_rad_per_second: [-0.2, 0.2],
+        },
+        1.0,
+    );
+    let result = evaluated(
+        TailControllerState::initial(Some(0.1)),
+        heading_yaw,
+        ControlMode::Automatic,
+        TailPilotIntent::try_new(0.0, 0.0).unwrap(),
+        TailRateTarget::try_new(0.0, 0.0).unwrap(),
+        observation(0.0, 0.0, Some([roll, 0.0, 0.0])),
+    );
+    let q = -result.incidence().elevator_rad();
+    let r = -result.incidence().rudder_rad();
+    assert!(q.abs() < 1e-14, "q = {q}");
+    assert!((r - 0.1 / libm::cos(roll)).abs() < 1e-14, "r = {r}");
+    assert!((q * libm::sin(roll) + r * libm::cos(roll) - 0.1).abs() < 1e-14);
 }
 
 #[test]
@@ -790,4 +905,145 @@ fn analyzer_autopilot_requires_trim_table_and_true_state_observation() {
         [TailActuatorLimits::try_new([-0.2, 0.2], 100.0).unwrap(); 2],
     );
     assert_eq!(result, Err(TailControlError::InvalidController));
+}
+
+#[test]
+fn assist_adds_pitch_rate_damping_to_manual_elevator_and_keeps_rudder_manual() {
+    let selected = profile(
+        PitchController::Rate {
+            rate: pid(0.9, 1.0, 0.0),
+        },
+        YawController::Rate {
+            rate: pid(0.9, 1.0, 0.0),
+        },
+        0.5,
+    );
+    let state = TailControllerState::initial(None);
+    let pilot = TailPilotIntent::try_new(0.5, -0.25).unwrap();
+    let target = TailRateTarget::try_new(-0.4, 0.4).unwrap();
+    let observe = observation(0.2, -0.2, None);
+    let manual = evaluated(state, selected, ControlMode::Manual, pilot, target, observe);
+    let assist = evaluated(state, selected, ControlMode::Assist, pilot, target, observe);
+    // Manual sensitivity is unchanged; only 0.2 s * q is added to the elevator.
+    assert_eq!(
+        assist.commands().manual_incidence_target(),
+        manual.commands().manual_incidence_target()
+    );
+    assert!(
+        (assist.incidence().elevator_rad()
+            - (manual.incidence().elevator_rad() + crate::ASSIST_PITCH_DAMPING_SECONDS * 0.2))
+            .abs()
+            < 1e-15
+    );
+    assert_eq!(
+        assist.incidence().rudder_rad(),
+        manual.incidence().rudder_rad()
+    );
+    // The recorded feedback component is the damping term alone.
+    assert!(
+        (assist.commands().fbw_incidence_target().elevator_rad()
+            - crate::ASSIST_PITCH_DAMPING_SECONDS * 0.2)
+            .abs()
+            < 1e-15
+    );
+    assert_eq!(assist.commands().fbw_incidence_target().rudder_rad(), 0.0);
+    // The unused PID cascade integral stays frozen, as in Manual.
+    assert!(
+        assist
+            .admitted_state(0.1)
+            .unwrap()
+            .stages()
+            .iter()
+            .all(|stage| stage.integral() == 0.0)
+    );
+    // The sum is clamped to the existing incidence range on both sides.
+    for (nose_up, q, expected) in [(-1.0, 1.0, 0.2), (1.0, -1.0, -0.2)] {
+        let clamped = evaluated(
+            state,
+            selected,
+            ControlMode::Assist,
+            TailPilotIntent::try_new(nose_up, 0.0).unwrap(),
+            target,
+            observation(q, 0.0, None),
+        );
+        assert_eq!(clamped.incidence().elevator_rad(), expected);
+    }
+}
+
+#[test]
+fn assist_keeps_the_builtin_angle_of_attack_guard() {
+    let selected = profile(
+        PitchController::Rate {
+            rate: pid(0.2, 0.0, 0.0),
+        },
+        YawController::Rate {
+            rate: pid(0.2, 0.0, 0.0),
+        },
+        0.5,
+    )
+    .with_angle_of_attack_guard(
+        TailAngleOfAttackGuard::try_new([-0.09, 0.09], 0.0, 0.5, 1.0, 1.6).unwrap(),
+    );
+    let mut observe = observation(0.0, 0.0, None);
+    observe.datum_alpha_rad = Some(0.09);
+    let pilot = TailPilotIntent::try_new(1.0, 0.0).unwrap();
+    let target = TailRateTarget::try_new(0.0, 0.0).unwrap();
+    let assist = evaluated(
+        TailControllerState::initial(None),
+        selected,
+        ControlMode::Assist,
+        pilot,
+        target,
+        observe,
+    );
+    // At the upper alpha endpoint the guard projects the nose-up elevator
+    // request to neutral, exactly as on the other built-in modes.
+    assert_eq!(
+        assist.commands().mixed_incidence_target().elevator_rad(),
+        -0.2
+    );
+    assert_eq!(assist.incidence().elevator_rad(), 0.0);
+}
+
+#[test]
+fn controller_output_carries_tail_incidence_without_a_pilot_position_field() {
+    // Exhaustive destructuring is the type-level check: adding a
+    // pilot-position (or any other) field to the controller output breaks
+    // this test's compilation. Body-position demand enters a tick only as
+    // the input owner's PilotPositionDemand; advance_tail_control has no
+    // pilot-position parameter and its output cannot originate one.
+    let selected = profile(
+        PitchController::Rate {
+            rate: pid(0.2, 0.0, 0.0),
+        },
+        YawController::Rate {
+            rate: pid(0.2, 0.0, 0.0),
+        },
+        0.5,
+    );
+    for mode in [
+        ControlMode::Manual,
+        ControlMode::Assist,
+        ControlMode::Shared(FbwAuthority::try_new(0.5).unwrap()),
+        ControlMode::Automatic,
+    ] {
+        let update = evaluated(
+            TailControllerState::initial(None),
+            selected,
+            mode,
+            TailPilotIntent::try_new(0.5, -0.25).unwrap(),
+            TailRateTarget::try_new(0.1, -0.1).unwrap(),
+            observation(0.2, -0.2, None),
+        );
+        let TailControlCommands {
+            manual,
+            feedback,
+            mixed,
+        } = update.commands();
+        assert_eq!(manual, update.commands().manual_incidence_target());
+        assert_eq!(feedback, update.commands().fbw_incidence_target());
+        assert_eq!(mixed, update.commands().mixed_incidence_target());
+        let demand = crate::PilotPositionDemand::new(TailPilotPositionCommand::Hold);
+        assert_eq!(demand.command(), TailPilotPositionCommand::Hold);
+    }
 }

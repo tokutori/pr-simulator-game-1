@@ -47,7 +47,7 @@ fn run_command() -> Result<(), String> {
 }
 
 fn usage() -> String {
-    "Usage: birdman-game-cli verify-hybrid-flight [all|manual|shared|automatic]\n       birdman-game-cli validate-environment <path>\n       birdman-game-cli validate-aircraft <path>\n       birdman-game-cli validate-controller <path> [aircraft-path]".to_owned()
+    "Usage: birdman-game-cli verify-hybrid-flight [all|manual|assist|shared|automatic]\n       birdman-game-cli validate-environment <path>\n       birdman-game-cli validate-aircraft <path>\n       birdman-game-cli validate-controller <path> [aircraft-path]".to_owned()
 }
 
 fn validate_environment(path: &str) -> Result<(), String> {

@@ -177,8 +177,11 @@ pub fn advance_tail_control(
     {
         return Err(TailControlError::NonFinite);
     }
-    let authority = match profile.resolve_mode(mode) {
-        ControlMode::Manual => 0.0,
+    let resolved_mode = profile.resolve_mode(mode);
+    // Assist adds damping to the pilot command instead of blending the PID
+    // cascade, so the cascade integral stays frozen as in Manual.
+    let authority = match resolved_mode {
+        ControlMode::Manual | ControlMode::Assist => 0.0,
         ControlMode::Shared(authority) => authority.value(),
         ControlMode::Automatic => 1.0,
     };
@@ -377,16 +380,46 @@ pub fn advance_tail_control(
             Some(rate)
         }
     };
+    // Each axis states one equation in the unknown body rates (q, r):
+    // a rate axis fixes q or r directly, an attitude axis fixes the
+    // Euler rate theta_dot = q cos(phi) - r sin(phi), and a heading
+    // axis fixes psi_dot cos(theta) = q sin(phi) + r cos(phi). Solving
+    // the pair jointly is required when the axes mix the two kinds;
+    // superposing each demand's body-rate contribution would satisfy
+    // neither equation. Without an Euler observation the attitude and
+    // heading stages are unobserved and the direct body targets (zero
+    // for those axes) stand.
+    // Columns of d(q, r) / d(outer demand), for anti-windup propagation.
+    let mut pitch_jacobian = [0.0; 2];
+    let mut heading_jacobian = [0.0; 2];
     if let Some([roll, pitch, _]) = observation.euler_rad {
         let (sin_roll, cos_roll) = (libm::sin(roll), libm::cos(roll));
-        if let Some(rate) = pitch_rate {
-            desired_q += rate * cos_roll;
-            desired_r -= rate * sin_roll;
-        }
-        if let Some(rate) = heading_rate {
-            let rate = rate * libm::cos(pitch);
-            desired_q += rate * sin_roll;
-            desired_r += rate * cos_roll;
+        let cos_pitch = libm::cos(pitch);
+        let (pitch_row, pitch_rhs) = match pitch_rate {
+            Some(theta_dot) => ([cos_roll, -sin_roll], theta_dot),
+            None => ([1.0, 0.0], desired_q),
+        };
+        let (yaw_row, yaw_rhs) = match heading_rate {
+            Some(psi_dot) => ([sin_roll, cos_roll], psi_dot * cos_pitch),
+            None => ([0.0, 1.0], desired_r),
+        };
+        let determinant = pitch_row[0] * yaw_row[1] - pitch_row[1] * yaw_row[0];
+        if determinant != 0.0 {
+            // Inverse rows applied to the demands; a near-singular mixed
+            // demand (roll near +/-90 degrees) yields a large body-rate
+            // demand that the rate bounds below truncate, with the
+            // truncation obstructing the outer stages.
+            desired_q = (yaw_row[1] * pitch_rhs - pitch_row[1] * yaw_rhs) / determinant;
+            desired_r = (pitch_row[0] * yaw_rhs - yaw_row[0] * pitch_rhs) / determinant;
+            if pitch_rate.is_some() {
+                pitch_jacobian = [yaw_row[1] / determinant, -yaw_row[0] / determinant];
+            }
+            if heading_rate.is_some() {
+                heading_jacobian = [
+                    -pitch_row[1] * cos_pitch / determinant,
+                    pitch_row[0] * cos_pitch / determinant,
+                ];
+            }
         }
     }
     let bounded_q = desired_q.clamp(rate_bounds[0][0], rate_bounds[0][1]);
@@ -415,29 +448,49 @@ pub fn advance_tail_control(
     };
     candidate.stages[3] = pitch;
     candidate.stages[4] = yaw;
-    let feedback = TailIncidence::try_new(
-        elevator_feedback_rad
-            .unwrap_or_else(|| -pitch.expect("pitch PID or autopilot").output)
-            .clamp(bounds[0][0], bounds[0][1]),
-        rudder_feedback_rad
-            .unwrap_or_else(|| -yaw.expect("yaw PID or heading hold").output)
-            .clamp(bounds[1][0], bounds[1][1]),
-    )
-    .map_err(TailControlError::Incidence)?;
-    let blend = |manual, feedback| {
-        if authority == 0.0 {
-            manual
-        } else if authority == 1.0 {
-            feedback
-        } else {
-            manual + authority * (feedback - manual)
+    let (feedback, mixed) = if resolved_mode == ControlMode::Assist {
+        // Elevator: pilot request plus pitch-rate damping, clamped to the
+        // existing controller incidence range. Rudder: pilot request alone.
+        // The recorded feedback component is the damping term alone.
+        let damping = crate::ASSIST_PITCH_DAMPING_SECONDS * observed_q;
+        if !damping.is_finite() {
+            return Err(TailControlError::NonFinite);
         }
+        (
+            TailIncidence::try_new(damping.clamp(bounds[0][0], bounds[0][1]), 0.0)
+                .map_err(TailControlError::Incidence)?,
+            TailIncidence::try_new(
+                (manual.elevator_rad() + damping).clamp(bounds[0][0], bounds[0][1]),
+                manual.rudder_rad(),
+            )
+            .map_err(TailControlError::Incidence)?,
+        )
+    } else {
+        let feedback = TailIncidence::try_new(
+            elevator_feedback_rad
+                .unwrap_or_else(|| -pitch.expect("pitch PID or autopilot").output)
+                .clamp(bounds[0][0], bounds[0][1]),
+            rudder_feedback_rad
+                .unwrap_or_else(|| -yaw.expect("yaw PID or heading hold").output)
+                .clamp(bounds[1][0], bounds[1][1]),
+        )
+        .map_err(TailControlError::Incidence)?;
+        let blend = |manual, feedback| {
+            if authority == 0.0 {
+                manual
+            } else if authority == 1.0 {
+                feedback
+            } else {
+                manual + authority * (feedback - manual)
+            }
+        };
+        let mixed = TailIncidence::try_new(
+            blend(manual.elevator_rad(), feedback.elevator_rad()),
+            blend(manual.rudder_rad(), feedback.rudder_rad()),
+        )
+        .map_err(TailControlError::Incidence)?;
+        (feedback, mixed)
     };
-    let mixed = TailIncidence::try_new(
-        blend(manual.elevator_rad(), feedback.elevator_rad()),
-        blend(manual.rudder_rad(), feedback.rudder_rad()),
-    )
-    .map_err(TailControlError::Incidence)?;
     let guarded = if let Some((guard, alpha)) = profile
         .angle_of_attack_guard()
         .zip(observation.datum_alpha_rad)
@@ -457,10 +510,16 @@ pub fn advance_tail_control(
     let hardware =
         advance_tail_actuators(previous, guarded.into(), physical_limits, timestep_seconds)?;
     let incidence = hardware.incidence();
-    let body_obstruction = [
+    // The body-rate target bounds limit what the inner rate stages are
+    // asked to track; they are upstream of those stages, so they must not
+    // stop the inner integrals from accumulating toward the bounded
+    // target. They do obstruct the outer attitude/heading stages, whose
+    // demand the bounds truncate, so they join the obstruction only
+    // after the inner stages.
+    let downstream_obstruction = [
         pitch.map_or(PidObstruction::NONE, |pitch| {
-            PidObstruction::difference(desired_q, bounded_q)
-                .union(pitch.obstruction())
+            pitch
+                .obstruction()
                 .union(PidObstruction::difference(
                     pitch.output,
                     -feedback.elevator_rad(),
@@ -471,8 +530,7 @@ pub fn advance_tail_control(
                 ))
         }),
         yaw.map_or(PidObstruction::NONE, |yaw| {
-            PidObstruction::difference(desired_r, bounded_r)
-                .union(yaw.obstruction())
+            yaw.obstruction()
                 .union(PidObstruction::difference(
                     yaw.output,
                     -feedback.rudder_rad(),
@@ -483,16 +541,19 @@ pub fn advance_tail_control(
                 ))
         }),
     ];
-    candidate.obstruction[3] = body_obstruction[0];
-    candidate.obstruction[4] = body_obstruction[1];
-    if let Some([roll, pitch, _]) = observation.euler_rad {
-        let (sin_roll, cos_roll) = (libm::sin(roll), libm::cos(roll));
+    candidate.obstruction[3] = downstream_obstruction[0];
+    candidate.obstruction[4] = downstream_obstruction[1];
+    let body_obstruction = [
+        PidObstruction::difference(desired_q, bounded_q).union(downstream_obstruction[0]),
+        PidObstruction::difference(desired_r, bounded_r).union(downstream_obstruction[1]),
+    ];
+    if observation.euler_rad.is_some() {
         candidate.obstruction[1] = body_obstruction[0]
-            .via(cos_roll)
-            .union(body_obstruction[1].via(-sin_roll));
+            .via(pitch_jacobian[0])
+            .union(body_obstruction[1].via(pitch_jacobian[1]));
         candidate.obstruction[2] = body_obstruction[0]
-            .via(sin_roll * libm::cos(pitch))
-            .union(body_obstruction[1].via(cos_roll * libm::cos(pitch)));
+            .via(heading_jacobian[0])
+            .union(body_obstruction[1].via(heading_jacobian[1]));
         candidate.obstruction[0] = candidate.obstruction[0]
             .union(candidate.obstruction[1])
             .union(candidate.stages[1].map_or(PidObstruction::NONE, PidEvaluation::obstruction));

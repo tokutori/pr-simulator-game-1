@@ -23,12 +23,23 @@ impl FbwAuthority {
     }
 }
 
+/// Elevator pitch-rate damping gain of Assist mode, in seconds.
+///
+/// The Assist elevator request adds this gain times the observed body pitch
+/// rate `q` to the pilot elevator request before the incidence-range clamp.
+pub const ASSIST_PITCH_DAMPING_SECONDS: f64 = 0.2;
+
 /// Flight-control mode selecting pilot and FBW authority.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(verus_only, vstd::prelude::verus_verify)]
 pub enum ControlMode {
     /// Pilot command has full authority.
     Manual,
+    /// Pilot command at manual sensitivity plus elevator pitch-rate damping.
+    ///
+    /// The rudder follows the pilot command alone. The built-in
+    /// angle-of-attack guard still applies on the built-in path.
+    Assist,
     /// Pilot and FBW commands are linearly blended.
     Shared(FbwAuthority),
     /// FBW command has full authority.

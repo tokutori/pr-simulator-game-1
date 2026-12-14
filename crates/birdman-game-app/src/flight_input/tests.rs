@@ -532,15 +532,17 @@ fn gamepad_waits_for_neutral_and_crosses_the_confirmed_pilot_target_before_takeo
             .nose_up(),
         0.0
     );
-    assert!(matches!(
-        input.gamepad,
-        FlightGamepadAcquisition::WaitingNeutral { .. }
-    ));
+    assert_eq!(
+        input.gamepad_surface,
+        GamepadSurfaceAcquisition::WaitingNeutral
+    );
+    assert_eq!(input.gamepad_pilot, GamepadPilotAcquisition::WaitingNeutral);
     sample.axes = [Some(0.0); 3];
     tick(&mut input, &[sample], 0.4).unwrap();
+    assert_eq!(input.gamepad_surface, GamepadSurfaceAcquisition::Active);
     assert!(matches!(
-        input.gamepad,
-        FlightGamepadAcquisition::WaitingPilot { .. }
+        input.gamepad_pilot,
+        GamepadPilotAcquisition::WaitingPickup { .. }
     ));
     sample.axes = [Some(0.54), Some(-0.54), Some(1.2)];
     let crossing = tick(&mut input, &[sample], 0.4).unwrap();
@@ -548,10 +550,7 @@ fn gamepad_waits_for_neutral_and_crosses_the_confirmed_pilot_target_before_takeo
         crossing.pilot_position_command(),
         TailPilotPositionCommand::Hold
     );
-    assert!(matches!(
-        input.gamepad,
-        FlightGamepadAcquisition::Active { .. }
-    ));
+    assert_eq!(input.gamepad_pilot, GamepadPilotAcquisition::Active);
     let acquired = tick(&mut input, &[sample], 0.4).unwrap();
     assert!((acquired.manual_intent().nose_up() - 0.5).abs() < 1e-12);
     assert!((acquired.manual_intent().turn_right() + 0.5).abs() < 1e-12);
@@ -612,10 +611,9 @@ fn gamepad_waits_for_neutral_and_crosses_the_confirmed_pilot_target_before_takeo
     input.retire_surface();
     assert_eq!(input.pilot_rearm_pending, Some(PilotRearmSource::Gamepad));
     input.confirm_tick(pending, true);
-    assert!(matches!(
-        input.gamepad,
-        FlightGamepadAcquisition::WaitingNeutral { .. }
-    ));
+    assert_eq!(input.gamepad_pilot, GamepadPilotAcquisition::WaitingNeutral);
+    // The surface channel is independent of the pilot rearm.
+    assert_eq!(input.gamepad_surface, GamepadSurfaceAcquisition::Active);
     assert_eq!(
         tick(&mut input, &[sample], 0.4)
             .unwrap()
@@ -639,24 +637,31 @@ fn gamepad_waits_for_neutral_and_crosses_the_confirmed_pilot_target_before_takeo
     standby.axes[0] = Some(0.54);
     let handed_over = tick(&mut input, &[standby], held).unwrap();
     assert!(handed_over.manual_intent().nose_up() > 0.0);
-    assert_eq!(
-        handed_over.pilot_position_command(),
-        TailPilotPositionCommand::Hold
-    );
-    assert_eq!(input.touch_generation(), None);
-    assert!(!input.observe_touch(touch(FlightTouchPhase::Change, 0.0)));
+    // The touch slider keeps the pilot channel while the gamepad steers.
+    assert_eq!(set_value(handed_over), held);
+    assert_eq!(input.touch_generation(), Some(1));
     standby.axes[2] = Some(1.0);
+    assert_eq!(set_value(tick(&mut input, &[standby], held).unwrap()), held);
+    // After the slider releases, the body axis must pick up the held target.
+    assert!(input.observe_touch(touch(FlightTouchPhase::Release, 0.0)));
     assert_eq!(
         tick(&mut input, &[standby], held)
             .unwrap()
             .pilot_position_command(),
         TailPilotPositionCommand::Hold
     );
-    assert_eq!(set_value(tick(&mut input, &[standby], held).unwrap()), 1.0);
+    standby.axes[2] = Some(0.54);
+    assert_eq!(
+        tick(&mut input, &[standby], held)
+            .unwrap()
+            .pilot_position_command(),
+        TailPilotPositionCommand::Hold
+    );
+    assert_eq!(set_value(tick(&mut input, &[standby], held).unwrap()), 0.5);
 }
 
 #[test]
-fn keyboard_priority_rearms_gamepad_even_when_opposite_keys_cancel() {
+fn surface_keys_take_only_the_surface_channel_even_when_opposite_keys_cancel() {
     let mut input = FlightInputState::default();
     input.set_active(true);
     let mut sample = gamepad(2, 7, [0.0; 3]);
@@ -667,23 +672,19 @@ fn keyboard_priority_rearms_gamepad_even_when_opposite_keys_cancel() {
     key(&mut input, FlightControlKey::ArrowDown, true, false);
     let keyboard = tick(&mut input, &[sample], 0.0).unwrap();
     assert_eq!(keyboard.manual_intent().nose_up(), 0.0);
-    assert_eq!(
-        keyboard.pilot_position_command(),
-        TailPilotPositionCommand::Hold
-    );
+    // The gamepad body axis keeps the pilot channel.
+    assert_eq!(set_value(keyboard), 1.0);
     key(&mut input, FlightControlKey::ArrowUp, false, false);
     key(&mut input, FlightControlKey::ArrowDown, false, false);
+    let released = tick(&mut input, &[sample], 0.0).unwrap();
+    // Surface reacquisition still requires neutral confirmation.
+    assert_eq!(released.manual_intent().nose_up(), 0.0);
+    assert_eq!(set_value(released), 1.0);
     assert_eq!(
-        tick(&mut input, &[sample], 0.0)
-            .unwrap()
-            .manual_intent()
-            .nose_up(),
-        0.0
+        input.gamepad_surface,
+        GamepadSurfaceAcquisition::WaitingNeutral
     );
-    assert!(matches!(
-        input.gamepad,
-        FlightGamepadAcquisition::WaitingNeutral { .. }
-    ));
+    assert_eq!(input.gamepad_pilot, GamepadPilotAcquisition::Active);
 }
 
 #[test]
@@ -694,29 +695,27 @@ fn device_order_is_retained_but_reconnection_and_replacement_restart_acquisition
     let other = gamepad(1, 0, [1.0; 3]);
     tick(&mut input, &[first, other], 0.0).unwrap();
     tick(&mut input, &[other, first], 0.0).unwrap();
-    assert_eq!(
-        input.gamepad,
-        FlightGamepadAcquisition::Active {
-            identity: first.identity
-        }
-    );
+    assert_eq!(input.gamepad_identity, Some(first.identity));
+    assert_eq!(input.gamepad_surface, GamepadSurfaceAcquisition::Active);
+    assert_eq!(input.gamepad_pilot, GamepadPilotAcquisition::Active);
     let reconnected = gamepad(0, 2, [1.0; 3]);
     tick(&mut input, &[reconnected, other], 0.0).unwrap();
+    assert_eq!(input.gamepad_identity, Some(reconnected.identity));
     assert_eq!(
-        input.gamepad,
-        FlightGamepadAcquisition::WaitingNeutral {
-            identity: reconnected.identity
-        }
+        input.gamepad_surface,
+        GamepadSurfaceAcquisition::WaitingNeutral
     );
+    assert_eq!(input.gamepad_pilot, GamepadPilotAcquisition::WaitingNeutral);
     tick(&mut input, &[other], 0.0).unwrap();
+    assert_eq!(input.gamepad_identity, Some(other.identity));
     assert_eq!(
-        input.gamepad,
-        FlightGamepadAcquisition::WaitingNeutral {
-            identity: other.identity
-        }
+        input.gamepad_surface,
+        GamepadSurfaceAcquisition::WaitingNeutral
     );
     tick(&mut input, &[], 0.0).unwrap();
-    assert_eq!(input.gamepad, FlightGamepadAcquisition::Unselected);
+    assert_eq!(input.gamepad_identity, None);
+    assert_eq!(input.gamepad_surface, GamepadSurfaceAcquisition::Unselected);
+    assert_eq!(input.gamepad_pilot, GamepadPilotAcquisition::Unselected);
 }
 
 #[test]
@@ -726,16 +725,16 @@ fn invalid_axes_delay_acquisition_and_invalid_targets_preserve_admission() {
     let mut sample = gamepad(0, 0, [0.0; 3]);
     sample.axes[0] = None;
     tick(&mut input, &[sample], 0.0).unwrap();
-    assert!(matches!(
-        input.gamepad,
-        FlightGamepadAcquisition::WaitingNeutral { .. }
-    ));
-    let previous = input.gamepad;
+    assert_eq!(
+        input.gamepad_surface,
+        GamepadSurfaceAcquisition::WaitingNeutral
+    );
+    let previous = input.gamepad_surface;
     assert_eq!(
         tick(&mut input, &[], f64::NAN),
         Err(TailControlError::NonFinite)
     );
-    assert_eq!(input.gamepad, previous);
+    assert_eq!(input.gamepad_surface, previous);
     sample.axes[0] = Some(f64::NAN);
     assert_eq!(
         tick(&mut input, &[sample], 0.0)
@@ -746,15 +745,13 @@ fn invalid_axes_delay_acquisition_and_invalid_targets_preserve_admission() {
     );
     sample.axes[0] = Some(0.0);
     tick(&mut input, &[sample], 0.0).unwrap();
-    assert!(matches!(
-        input.gamepad,
-        FlightGamepadAcquisition::Active { .. }
-    ));
+    assert_eq!(input.gamepad_surface, GamepadSurfaceAcquisition::Active);
     input.invalidate();
-    assert!(matches!(
-        input.gamepad,
-        FlightGamepadAcquisition::WaitingNeutral { .. }
-    ));
+    assert_eq!(
+        input.gamepad_surface,
+        GamepadSurfaceAcquisition::WaitingNeutral
+    );
+    assert_eq!(input.gamepad_pilot, GamepadPilotAcquisition::WaitingNeutral);
 }
 
 #[test]
@@ -769,7 +766,7 @@ fn missing_pilot_samples_hold_the_target_and_require_neutral_and_pickup_again() 
             sample.axes[2] = Some(if acquired { 1.0 } else { 0.54 });
             tick(&mut input, &[sample], initial_target).unwrap();
             assert_eq!(
-                matches!(input.gamepad, FlightGamepadAcquisition::Active { .. }),
+                input.gamepad_pilot == GamepadPilotAcquisition::Active,
                 acquired
             );
             sample.axes[2] = missing;
@@ -778,10 +775,9 @@ fn missing_pilot_samples_hold_the_target_and_require_neutral_and_pickup_again() 
                 lost.pilot_position_command(),
                 TailPilotPositionCommand::Hold
             );
-            assert!(matches!(
-                input.gamepad,
-                FlightGamepadAcquisition::WaitingNeutral { .. }
-            ));
+            assert_eq!(input.gamepad_pilot, GamepadPilotAcquisition::WaitingNeutral);
+            // Surface steering continues while the pilot channel rearms.
+            assert_eq!(input.gamepad_surface, GamepadSurfaceAcquisition::Active);
             sample.axes[2] = Some(1.0);
             assert_eq!(
                 tick(&mut input, &[sample], 0.4)
@@ -789,16 +785,114 @@ fn missing_pilot_samples_hold_the_target_and_require_neutral_and_pickup_again() 
                     .pilot_position_command(),
                 TailPilotPositionCommand::Hold
             );
-            assert!(matches!(
-                input.gamepad,
-                FlightGamepadAcquisition::WaitingNeutral { .. }
-            ));
+            assert_eq!(input.gamepad_pilot, GamepadPilotAcquisition::WaitingNeutral);
             sample.axes[2] = Some(0.0);
             tick(&mut input, &[sample], 0.4).unwrap();
             assert!(matches!(
-                input.gamepad,
-                FlightGamepadAcquisition::WaitingPilot { .. }
+                input.gamepad_pilot,
+                GamepadPilotAcquisition::WaitingPickup { .. }
             ));
         }
     }
+}
+
+#[test]
+fn jl_press_keeps_gamepad_steering_and_body_axis_picks_up_after_release() {
+    let mut input = FlightInputState::default();
+    input.set_active(true);
+    let mut sample = gamepad(0, 0, [0.0; 3]);
+    tick(&mut input, &[sample], 0.0).unwrap();
+    sample.axes = [Some(0.54), Some(-0.54), Some(0.54)];
+    let acquired = tick(&mut input, &[sample], 0.0).unwrap();
+    assert!((acquired.manual_intent().nose_up() - 0.5).abs() < 1e-12);
+    assert_eq!(set_value(acquired), 0.5);
+    // J takes only the pilot channel; gamepad steering continues unchanged.
+    key(&mut input, FlightControlKey::KeyJ, true, false);
+    let held = 0.5;
+    let during = tick(&mut input, &[sample], held).unwrap();
+    assert!((during.manual_intent().nose_up() - 0.5).abs() < 1e-12);
+    assert!((during.manual_intent().turn_right() + 0.5).abs() < 1e-12);
+    assert!(set_value(during) < held);
+    assert_eq!(input.surface_owner, ChannelOwner::Gamepad);
+    assert_eq!(input.pilot_owner, ChannelOwner::Keyboard);
+    let moved = set_value(during);
+    let during = tick(&mut input, &[sample], moved).unwrap();
+    assert!((during.manual_intent().nose_up() - 0.5).abs() < 1e-12);
+    let moved = set_value(during);
+    key(&mut input, FlightControlKey::KeyJ, false, false);
+    // The body axis at 0.5 has not crossed the moved held target, so the
+    // pilot channel holds while steering continues.
+    let released = tick(&mut input, &[sample], moved).unwrap();
+    assert!((released.manual_intent().nose_up() - 0.5).abs() < 1e-12);
+    assert_eq!(
+        released.pilot_position_command(),
+        TailPilotPositionCommand::Hold
+    );
+    // Crossing the held target picks the body axis up; the next tick sets it.
+    sample.axes[2] = Some(-0.54);
+    let crossing = tick(&mut input, &[sample], moved).unwrap();
+    assert!((crossing.manual_intent().nose_up() - 0.5).abs() < 1e-12);
+    assert_eq!(
+        crossing.pilot_position_command(),
+        TailPilotPositionCommand::Hold
+    );
+    let resumed = tick(&mut input, &[sample], moved).unwrap();
+    assert_eq!(set_value(resumed), -0.5);
+    assert_eq!(
+        resumed.pilot_motion_admission(),
+        TailPilotMotionAdmission::Rearmed
+    );
+}
+
+#[test]
+fn touch_stick_and_slider_own_independent_channels() {
+    let mut input = FlightInputState::default();
+    input.set_active(true);
+    let mut sample = gamepad(0, 0, [0.0; 3]);
+    tick(&mut input, &[sample], 0.0).unwrap();
+    sample.axes = [Some(0.54), Some(0.0), Some(0.54)];
+    tick(&mut input, &[sample], 0.0).unwrap();
+    // Slider acquisition takes the pilot channel; gamepad steering continues.
+    let slider = |phase, value| FlightTouchObservation {
+        generation: 1,
+        control: FlightTouchControl::PilotSlider,
+        phase,
+        axes: [value, 0.0],
+    };
+    assert!(input.observe_touch(slider(FlightTouchPhase::Acquire, 0.5)));
+    let during = tick(&mut input, &[sample], 0.5).unwrap();
+    assert!((during.manual_intent().nose_up() - 0.5).abs() < 1e-12);
+    assert_eq!(input.surface_owner, ChannelOwner::Gamepad);
+    assert_eq!(input.pilot_owner, ChannelOwner::Touch);
+    assert!(input.observe_touch(slider(FlightTouchPhase::Change, 0.8)));
+    let during = tick(&mut input, &[sample], 0.5).unwrap();
+    assert!((during.manual_intent().nose_up() - 0.5).abs() < 1e-12);
+    assert_eq!(set_value(during), 0.8);
+    // Stick acquisition takes the surface channel; the slider keeps pilot.
+    let stick = |phase, axes| FlightTouchObservation {
+        generation: 1,
+        control: FlightTouchControl::Stick,
+        phase,
+        axes,
+    };
+    assert!(input.observe_touch(stick(FlightTouchPhase::Acquire, [0.0; 2])));
+    assert!(input.observe_touch(stick(FlightTouchPhase::Change, [0.25, -0.5])));
+    let during = tick(&mut input, &[sample], 0.8).unwrap();
+    assert!((during.manual_intent().nose_up() - 0.17 / 0.92).abs() < 1e-12);
+    assert!((during.manual_intent().turn_right() + 0.42 / 0.92).abs() < 1e-12);
+    assert_eq!(set_value(during), 0.8);
+    // Releasing the stick leaves the slider channel untouched.
+    assert!(input.observe_touch(stick(FlightTouchPhase::Release, [0.0; 2])));
+    let during = tick(&mut input, &[sample], 0.8).unwrap();
+    assert_eq!(set_value(during), 0.8);
+    assert_eq!(input.pilot_owner, ChannelOwner::Touch);
+    // J retires only the slider; a fresh stick keeps steering.
+    assert!(input.observe_touch(stick(FlightTouchPhase::Acquire, [0.0; 2])));
+    assert!(input.observe_touch(stick(FlightTouchPhase::Change, [-0.25, 0.0])));
+    key(&mut input, FlightControlKey::KeyJ, true, false);
+    let during = tick(&mut input, &[sample], 0.8).unwrap();
+    assert!((during.manual_intent().nose_up() + 0.17 / 0.92).abs() < 1e-12);
+    assert!(set_value(during) < 0.8);
+    assert_eq!(input.surface_owner, ChannelOwner::Touch);
+    assert_eq!(input.pilot_owner, ChannelOwner::Keyboard);
 }

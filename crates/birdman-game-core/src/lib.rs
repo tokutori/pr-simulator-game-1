@@ -49,7 +49,9 @@ pub use aerodynamics_contract::{
 pub use contact::{
     ContactError, TailContactShapeProvider, WaterContactGeometry, WingBendingFactor,
 };
-pub use flight_control::{ActuatorConfig, ActuatorError, ControlMode, FbwAuthority};
+pub use flight_control::{
+    ASSIST_PITCH_DAMPING_SECONDS, ActuatorConfig, ActuatorError, ControlMode, FbwAuthority,
+};
 pub use flight_record::{
     FlightRecord, FlightRecordAcceleration, FlightRecordBoundaryEvent, FlightRecordControlCapture,
     FlightRecordControlError, FlightRecordControls, FlightRecordDisposition, FlightRecordError,
@@ -76,12 +78,12 @@ pub use tail_control::{
     AnalyzerAutopilotMemory, AnalyzerAutopilotOuterLoop, AnalyzerAutopilotParams,
     AnalyzerAutopilotSchedule, AnalyzerAutopilotTrim, AnalyzerAutopilotTrimPoint,
     AnalyzerAutopilotTrimTable, AnalyzerHeadingHoldParams, ControllerReference, PidConfig,
-    PidMemory, PitchController, TailActuatorLimits, TailActuatorUpdate, TailAngleOfAttackGuard,
-    TailControlCommands, TailControlError, TailControlObservation, TailControlProfile,
-    TailControlUpdate, TailControllerState, TailIncidenceRequest, TailPilotIntent,
-    TailPilotPositionCommand, TailPilotPositionIntent, TailPilotPositionMapping, TailRateTarget,
-    TrueStateTailObservation, YawController, advance_tail_actuators, advance_tail_control,
-    headwind_along_heading_mps,
+    PidMemory, PilotPositionDemand, PitchController, TailActuatorLimits, TailActuatorUpdate,
+    TailAngleOfAttackGuard, TailControlCommands, TailControlError, TailControlObservation,
+    TailControlProfile, TailControlUpdate, TailControllerState, TailIncidenceRequest,
+    TailPilotIntent, TailPilotPositionCommand, TailPilotPositionIntent, TailPilotPositionMapping,
+    TailRateTarget, TrueStateTailObservation, YawController, advance_tail_actuators,
+    advance_tail_control, headwind_along_heading_mps,
 };
 pub use tail_scenario::{
     TailFlightRunError, TailFlightRunOutcome, TailFlightScenario, TailFlightScenarioError,
@@ -121,7 +123,7 @@ pub const PHYSICS_HZ: u32 = 100;
 ///
 /// Increment when the same validated model and tick-input sequence can produce a
 /// different physical trajectory or terminal state.
-pub const PHYSICS_MODEL_VERSION: u32 = 12;
+pub const PHYSICS_MODEL_VERSION: u32 = 13;
 
 /// Fixed simulation timestep in seconds.
 pub const PHYSICS_DT_SECONDS: f64 = 1.0 / PHYSICS_HZ as f64;

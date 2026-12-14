@@ -724,7 +724,7 @@ pub(super) fn trial<'provider, 'environment>(
         .resolve(
             aircraft,
             previous.pilot_position_target,
-            input.pilot_position,
+            input.pilot_position_command(),
         )
         .unwrap();
     TailTickTrial {
@@ -1064,4 +1064,38 @@ fn held_pilot_demand_is_monotonic_and_survives_guard_projection() {
             .abs()
             < 0.01
     );
+}
+
+#[test]
+fn zero_pilot_demand_error_stops_instead_of_following_the_guarded_target() {
+    // Regression: the demand equals the current pilot position (0 m at
+    // rest, so the certified stop target is also 0 m), while the guarded
+    // target differs and lies at or beyond the stop target. Taking
+    // `signum` of the zero error would report direction +1 and admit
+    // the guarded target, commanding motion nobody requested; the zero
+    // error must instead stop at the certified target.
+    let definition = TestAircraft::try_new().unwrap();
+    let aircraft = definition.aircraft();
+    let previous = state(
+        &aircraft,
+        [10.0, 0.0, 0.0],
+        [0.0; 3],
+        TailIncidence::neutral(),
+        -10.0,
+    );
+    assert_eq!(previous.flight_state().pilot_position_m(), 0.0);
+    assert_eq!(previous.flight_state().pilot_velocity_mps(), 0.0);
+    let input = TailFlightTickInput::new(
+        TailPilotIntent::try_new(0.0, 0.0).unwrap(),
+        TailRateTarget::try_new(0.0, 0.0).unwrap(),
+        TailPilotPositionCommand::Hold,
+    );
+    let demand = PilotPositionTarget::try_new(&aircraft, 0.0).unwrap();
+    let guarded = PilotPositionTarget::try_new(&aircraft, 0.1).unwrap();
+    assert_ne!(guarded, demand);
+    let (target, stop) = admit_pilot_target(&aircraft, previous, input, demand, guarded).unwrap();
+    assert_eq!(target, demand);
+    let stop = stop.expect("zero demand error must stop");
+    assert_eq!(stop.target, demand);
+    assert!(!stop.resume_after_stop);
 }
