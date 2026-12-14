@@ -1,5 +1,5 @@
 pub use super::presentation_mode::GameUiPresentationMode;
-use birdman_game_app::application::{RecordCommand, SessionCommand};
+use birdman_game_app::application::{RecordCommand, ReferenceController, SessionCommand};
 use birdman_game_core::{FlightRecord, GameSession, SessionScenarioIdentity};
 use birdman_game_format::WaterQuality;
 use birdman_game_format::{DifficultyPreset, DifficultySettings, HudCue};
@@ -26,6 +26,9 @@ pub struct GameUiState {
     pub result_tab: GameUiResultTab,
     /// Selected record plot.
     pub analysis_chart: GameUiAnalysisChart,
+    /// Reference overlays switched on for the analysis charts, indexed by
+    /// [`ReferenceController::index`]. All off for each new flight result.
+    pub reference_toggles: [bool; 4],
     /// Read-only analysis query position in seconds.
     pub analysis_time_seconds: f64,
     /// Paused menu selection.
@@ -45,12 +48,20 @@ impl Default for GameUiState {
             technical_open: false,
             result_tab: GameUiResultTab::Summary,
             analysis_chart: GameUiAnalysisChart::Map,
+            reference_toggles: [false; 4],
             analysis_time_seconds: 0.0,
             pause_overlay: GameUiPauseOverlay::Menu,
             replay_view: GameUiReplayView::Cinematic,
             replay_camera: GameUiReplayCamera::Auto,
             flight_camera: GameUiFlightCamera::Pilot,
         }
+    }
+}
+
+impl GameUiState {
+    /// Whether one reference overlay is switched on.
+    pub const fn reference_enabled(&self, reference: ReferenceController) -> bool {
+        self.reference_toggles[reference.index()]
     }
 }
 
@@ -80,6 +91,8 @@ pub enum GameUiAnalysisChart {
     Attitude,
     /// Body angular rates over recorded time.
     AngularVelocity,
+    /// Pitch angular acceleration dq/dt over recorded time.
+    PitchAngularAcceleration,
     /// Derived linear and angular accelerations over recorded time.
     Acceleration,
     /// Angle of attack and sideslip angle over recorded time.
@@ -92,10 +105,14 @@ pub enum GameUiAnalysisChart {
     CenterOfGravity,
     /// Induced and profile drag over recorded time.
     DragBreakdown,
+    /// Elevator incidence over recorded time.
+    ElevatorAngle,
     /// Kinetic energy over recorded time.
     KineticEnergy,
     /// Potential, kinetic, total and cumulative lost energy over recorded time.
     EnergyBalance,
+    /// Energy height h + V^2/(2g) over recorded time.
+    EnergyHeight,
     /// Mechanical energy loss rate over recorded time.
     EnergyLossRate,
     /// Sink rate and glide ratio over recorded time.
@@ -362,6 +379,11 @@ pub enum GameUiAction {
         /// Requested plot.
         chart: GameUiAnalysisChart,
     },
+    /// Switches one reference overlay on or off.
+    ToggleReference {
+        /// Reference to switch.
+        reference: ReferenceController,
+    },
     /// Selects an explicit pause overlay.
     SetPauseOverlay {
         /// Requested overlay.
@@ -498,6 +520,12 @@ pub enum GameUiEffect {
     Platform {
         /// Operation to interpret at the platform boundary.
         command: GameUiPlatformCommand,
+    },
+    /// Generates one reference flight switched on for the first time under
+    /// the current conditions; failure leaves the series absent.
+    Reference {
+        /// Reference to generate and cache.
+        reference: ReferenceController,
     },
     /// Queries existing record or clock APIs.
     Record {
@@ -696,6 +724,10 @@ pub struct GameUiContext<'view> {
     /// Aircraft parameters identified with the displayed record, supplied
     /// for energy and load charts; absent when unidentified.
     pub record_aircraft: Option<GameUiRecordAircraft>,
+    /// Generated reference records available for overlay, supplied only
+    /// for the player's own flight; archived playback supplies none
+    /// because its launch conditions cannot be restored.
+    pub reference_records: Vec<(ReferenceController, &'view FlightRecord)>,
     /// Saved comparison/provenance metadata when an external archive is displayed.
     pub archived_identity: Option<&'view birdman_game_format::FlightRecordIdentityMetadata>,
     /// Registered environment briefing readout derived in Rust.

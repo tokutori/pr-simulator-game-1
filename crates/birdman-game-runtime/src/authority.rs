@@ -680,6 +680,18 @@ impl ApplicationAuthority {
             record_aircraft: self.application.record_aircraft().map(|(model, gravity)| {
                 birdman_game_presentation::game_ui::GameUiRecordAircraft { model, gravity }
             }),
+            reference_records: if self.application.archive().is_none() {
+                birdman_game_app::application::ReferenceController::ALL
+                    .into_iter()
+                    .filter_map(|reference| {
+                        self.application
+                            .reference_record(reference)
+                            .map(|record| (reference, record))
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
             archived_identity: self
                 .application
                 .archive()

@@ -1,9 +1,10 @@
 use std::sync::OnceLock;
 
+use birdman_game_app::application::ReferenceController;
 use birdman_game_core::{
     FlightEnergy, FlightRecord, FlightRecordAcceleration, FlightRecordPlaybackSample,
     FlightRecordQueryError, FlightRecordSample, FlightState, FlightTelemetry, NedPoint, NedVector,
-    TailControlReport, TailPilotPositionCommand, WindError, flight_energy,
+    STANDARD_GRAVITY, TailControlReport, TailPilotPositionCommand, WindError, flight_energy,
 };
 
 use super::{environment, types::*};
@@ -57,6 +58,7 @@ pub(super) fn record_chart(
     extent: Option<GameUiChartExtent>,
     root_font_size: f64,
     aircraft: Option<GameUiRecordAircraft>,
+    references: &[(ReferenceController, &FlightRecord)],
 ) -> Result<GameUiChart, GameUiError> {
     let samples = record.samples();
     let first = samples
@@ -149,6 +151,7 @@ pub(super) fn record_chart(
         }
         _ => analysis_series_chart(&mut chart, record, kind, aircraft),
     }
+    overlay_references(&mut chart, kind, aircraft, references);
     let cursor = data_cursor(
         "game-analysis-plot",
         kind,
@@ -713,6 +716,164 @@ pub(super) fn analysis_chart_available(
             aircraft.is_some_and(|supply| supply.gravity.meters_per_second_squared() > 0.0)
         }
         _ => true,
+    }
+}
+
+/// Gravity for energy-height derivation: the identified aircraft document's
+/// gravity when supplied, otherwise the standard gravity constant.
+fn chart_gravity(aircraft: Option<GameUiRecordAircraft>) -> f64 {
+    aircraft
+        .map(|supply| supply.gravity.meters_per_second_squared())
+        .filter(|gravity| *gravity > 0.0)
+        .unwrap_or_else(|| STANDARD_GRAVITY.meters_per_second_squared())
+}
+
+/// Energy height H = h + V^2/(2g) of one sample.
+fn energy_height_m(sample: &FlightRecordSample, gravity: f64) -> f64 {
+    sample.telemetry.altitude_m
+        + sample.telemetry.airspeed_mps * sample.telemetry.airspeed_mps / (2.0 * gravity)
+}
+
+/// Own-series labels of one chart that a reference flight also overlays.
+/// Charts absent here (map, attitude, acceleration, tail torque, input
+/// history, kinetic energy, energy loss rate, load factor, wind) keep the
+/// player series alone.
+fn reference_series_labels(kind: GameUiAnalysisChart) -> &'static [&'static str] {
+    match kind {
+        GameUiAnalysisChart::Altitude => &["高度"],
+        GameUiAnalysisChart::Speed => &["対気速度"],
+        GameUiAnalysisChart::AngularVelocity => {
+            &["ロール角速度 p", "ピッチ角速度 q", "ヨー角速度 r"]
+        }
+        GameUiAnalysisChart::PitchAngularAcceleration => &["ピッチ角加速度"],
+        GameUiAnalysisChart::FlowAngles => &["迎え角"],
+        GameUiAnalysisChart::CenterOfGravity => &["重心オフセット x", "パイロット位置"],
+        GameUiAnalysisChart::DragBreakdown => &["誘導抗力", "形状抗力", "抗力合計"],
+        GameUiAnalysisChart::ElevatorAngle => &["昇降舵角"],
+        GameUiAnalysisChart::EnergyBalance => &["合計エネルギー"],
+        GameUiAnalysisChart::EnergyHeight => &["エネルギー高度"],
+        GameUiAnalysisChart::SinkAndGlide => &["沈降速度"],
+        _ => &[],
+    }
+}
+
+/// Reference curve colours by controller, with one shade per overlaid
+/// series of a multi-series chart.
+fn reference_color(reference: ReferenceController, series_index: usize) -> &'static str {
+    const PALETTES: [[&str; 4]; 4] = [
+        ["#ff5d8f", "#ff8fab", "#ffb3c6", "#ff7096"],
+        ["#ffd60a", "#ffe45e", "#fff3b0", "#ffc300"],
+        ["#c77dff", "#e0aaff", "#9d4edd", "#b388ff"],
+        ["#f8f9fa", "#ced4da", "#adb5bd", "#dee2e6"],
+    ];
+    PALETTES[reference.index()][series_index % 4]
+}
+
+/// Series of one reference record for a chart, derived by the same code
+/// path as the player series and restricted to the overlaid quantities.
+fn reference_series(
+    record: &FlightRecord,
+    kind: GameUiAnalysisChart,
+    aircraft: Option<GameUiRecordAircraft>,
+) -> Vec<GameUiChartSeries> {
+    let labels = reference_series_labels(kind);
+    if labels.is_empty() || record.samples().is_empty() {
+        return Vec::new();
+    }
+    let samples = record.samples();
+    let series = match kind {
+        GameUiAnalysisChart::Altitude => vec![series(
+            "高度",
+            "#70d6c8",
+            samples
+                .iter()
+                .map(|sample| point(sample_time(record, sample), sample.telemetry.altitude_m))
+                .collect(),
+        )],
+        GameUiAnalysisChart::Speed => vec![series(
+            "対気速度",
+            "#70d6c8",
+            samples
+                .iter()
+                .map(|sample| point(sample_time(record, sample), sample.telemetry.airspeed_mps))
+                .collect(),
+        )],
+        _ => {
+            let Ok(presentation) = initial_presentation(None, BASE_AXIS_FONT_PX) else {
+                return Vec::new();
+            };
+            let mut chart = ChartData {
+                presentation,
+                x_axis_label: String::new(),
+                y_axis_label: String::new(),
+                x_minimum: 0.0,
+                x_maximum: 1.0,
+                y_minimum: 0.0,
+                y_maximum: 1.0,
+                equal_axis_scale: false,
+                series: Vec::new(),
+                vectors: Vec::new(),
+                markers: Vec::new(),
+                time_markers: Vec::new(),
+                reference_lines: Vec::new(),
+                cursor_x: None,
+                cursor_points: Vec::new(),
+            };
+            analysis_series_chart(&mut chart, record, kind, aircraft);
+            chart.series
+        }
+    };
+    series
+        .into_iter()
+        .filter(|series| labels.contains(&series.label.as_str()))
+        .collect()
+}
+
+/// Overlays enabled reference curves on the standard charts, expanding the
+/// time axis to the longest flight and the value axis to every plotted
+/// value. The cursor stays on the player series alone.
+fn overlay_references(
+    chart: &mut ChartData,
+    kind: GameUiAnalysisChart,
+    aircraft: Option<GameUiRecordAircraft>,
+    references: &[(ReferenceController, &FlightRecord)],
+) {
+    if references.is_empty() || reference_series_labels(kind).is_empty() {
+        return;
+    }
+    let mut overlaid = false;
+    for (reference, record) in references {
+        let series = reference_series(record, kind, aircraft);
+        if series.is_empty() {
+            continue;
+        }
+        overlaid = true;
+        if let Ok(duration) = record.duration_seconds() {
+            chart.x_maximum = chart.x_maximum.max(duration);
+        }
+        for (index, mut series) in series
+            .into_iter()
+            .filter(|series| !series.points.is_empty())
+            .enumerate()
+        {
+            series.label = format!("参照: {} {}", reference.label(), series.label);
+            series.color = reference_color(*reference, index).to_owned();
+            chart.series.push(series);
+        }
+    }
+    if !overlaid {
+        return;
+    }
+    let values: Vec<f64> = chart
+        .series
+        .iter()
+        .flat_map(|series| series.points.iter().map(|point| point.y))
+        .chain(chart.reference_lines.iter().map(|line| line.value))
+        .collect();
+    if !values.is_empty() {
+        let range = padded_range(values.into_iter());
+        chart.y_minimum = range[0];
+        chart.y_maximum = range[1];
     }
 }
 
@@ -1363,6 +1524,53 @@ fn analysis_series_chart(
                 ],
             );
         }
+        GameUiAnalysisChart::PitchAngularAcceleration => {
+            // dq/dt from the same acceleration estimate as the Acceleration
+            // chart: nonuniform three-point central differences of the
+            // recorded q series inside, one-sided differences at the ends,
+            // without additional smoothing.
+            let estimates = record.acceleration_estimates();
+            fill_series(
+                chart,
+                record,
+                "ピッチ角加速度 (rad/s²)",
+                vec![spec(
+                    "ピッチ角加速度",
+                    "#f2b35e",
+                    estimates
+                        .iter()
+                        .map(|estimate| {
+                            estimate.map(|estimate| estimate.angular_acceleration_body_rad_s2[1])
+                        })
+                        .collect(),
+                )],
+            );
+        }
+        GameUiAnalysisChart::ElevatorAngle => {
+            fill_series(
+                chart,
+                record,
+                "昇降舵角 (deg)",
+                vec![spec(
+                    "昇降舵角",
+                    "#f29c78",
+                    column(&|sample| Some(sample.controls.incidence.elevator_rad().to_degrees())),
+                )],
+            );
+        }
+        GameUiAnalysisChart::EnergyHeight => {
+            let gravity = chart_gravity(aircraft);
+            fill_series(
+                chart,
+                record,
+                "エネルギー高度 (m)",
+                vec![spec(
+                    "エネルギー高度",
+                    "#70d6c8",
+                    column(&|sample| Some(energy_height_m(sample, gravity))),
+                )],
+            );
+        }
         GameUiAnalysisChart::Wind => {
             fill_series(
                 chart,
@@ -1582,6 +1790,27 @@ fn analysis_cursor_values(
                 factors.get(index).copied().flatten().map(|value| value[1])
             });
             vec![factor, magnitude]
+        }
+        GameUiAnalysisChart::PitchAngularAcceleration => {
+            let estimates = record.acceleration_estimates();
+            vec![derived_at(record, time, |index| {
+                estimates
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .map(|estimate| estimate.angular_acceleration_body_rad_s2[1])
+            })]
+        }
+        GameUiAnalysisChart::ElevatorAngle => {
+            vec![Some(sample.actuators.elevator_rad().to_degrees())]
+        }
+        GameUiAnalysisChart::EnergyHeight => {
+            let gravity = chart_gravity(aircraft);
+            vec![Some(
+                sample.telemetry.altitude_m
+                    + sample.telemetry.airspeed_mps * sample.telemetry.airspeed_mps
+                        / (2.0 * gravity),
+            )]
         }
         GameUiAnalysisChart::Wind => sample
             .telemetry

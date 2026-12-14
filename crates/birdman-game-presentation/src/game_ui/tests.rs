@@ -92,6 +92,7 @@ pub(super) fn context<'view>(
         identity: session.configuration_identity(),
         record: session.playback_record(),
         record_aircraft: None,
+        reference_records: Vec::new(),
         environment_readout: "気象試験値",
         platform: platform.clone(),
     }
@@ -6070,6 +6071,382 @@ fn analysis_conditional_charts_follow_record_diagnostics_and_aircraft_supply() {
         assert_eq!(plot.series.len(), series_count, "chart {chart:?}");
         assert!(plot.y_maximum > plot.y_minimum, "chart {chart:?}");
     }
+}
+
+#[test]
+fn analysis_energy_height_elevator_and_pitch_acceleration_panels_build() {
+    let session = finalized();
+    let platform = platform();
+    let record = session.flight_record().unwrap();
+    let first = record.samples().first().unwrap();
+    let has_button = |view: &GameUiView, id: &str| {
+        view.panels
+            .iter()
+            .flat_map(|panel| &panel.controls)
+            .any(|control| control.id == id)
+    };
+    for (chart, tab, label) in [
+        (
+            GameUiAnalysisChart::EnergyHeight,
+            "game-analysis-energy-height",
+            "エネルギー高度",
+        ),
+        (
+            GameUiAnalysisChart::ElevatorAngle,
+            "game-analysis-elevator-angle",
+            "昇降舵角",
+        ),
+        (
+            GameUiAnalysisChart::PitchAngularAcceleration,
+            "game-analysis-pitch-angular-acceleration",
+            "ピッチ角加速度",
+        ),
+    ] {
+        let state = GameUiState {
+            result_tab: GameUiResultTab::Analysis,
+            analysis_chart: chart,
+            analysis_time_seconds: 0.015,
+            ..GameUiState::default()
+        };
+        let view = game_ui_view(&state, &context(&session, difficulty(), &platform)).unwrap();
+        assert!(has_button(&view, tab), "tab {tab}");
+        let GameUiControlContent::Chart { chart: shown, plot } =
+            &control(&view, "game-analysis-plot").content
+        else {
+            panic!("expected shared plot");
+        };
+        assert_eq!(*shown, chart);
+        assert_eq!(plot.series.len(), 1, "chart {chart:?}");
+        assert_eq!(plot.series[0].label, label);
+        assert_eq!(plot.cursor_points.len(), 1, "chart {chart:?}");
+        assert!(plot.y_maximum > plot.y_minimum, "chart {chart:?}");
+    }
+    // Plotted points are projected to logical pixels; invert the shared
+    // projection to recover chart values.
+    let value_at = |plot: &GameUiChart, point: &GameUiChartPoint| {
+        let [_, top, _, bottom] = plot.presentation.plot;
+        plot.y_minimum + (bottom - point.y) / (bottom - top) * (plot.y_maximum - plot.y_minimum)
+    };
+    // Energy height without an aircraft supply uses standard gravity.
+    let state = GameUiState {
+        result_tab: GameUiResultTab::Analysis,
+        analysis_chart: GameUiAnalysisChart::EnergyHeight,
+        ..GameUiState::default()
+    };
+    let view = game_ui_view(&state, &context(&session, difficulty(), &platform)).unwrap();
+    let GameUiControlContent::Chart { plot, .. } = &control(&view, "game-analysis-plot").content
+    else {
+        panic!("expected shared plot");
+    };
+    let expected = first.telemetry.altitude_m
+        + first.telemetry.airspeed_mps * first.telemetry.airspeed_mps / (2.0 * 9.80665);
+    assert!((value_at(plot, &plot.series[0].points[0]) - expected).abs() < 1e-6);
+    // Elevator angle is the recorded incidence in degrees.
+    let state = GameUiState {
+        analysis_chart: GameUiAnalysisChart::ElevatorAngle,
+        ..state
+    };
+    let view = game_ui_view(&state, &context(&session, difficulty(), &platform)).unwrap();
+    let GameUiControlContent::Chart { plot, .. } = &control(&view, "game-analysis-plot").content
+    else {
+        panic!("expected shared plot");
+    };
+    assert!(
+        (value_at(plot, &plot.series[0].points[0])
+            - first.controls.incidence.elevator_rad().to_degrees())
+        .abs()
+            < 1e-6
+    );
+    // Pitch angular acceleration is dq/dt by the shared acceleration
+    // estimate: nonuniform three-point central differences of recorded q
+    // inside, one-sided differences at the ends, no extra smoothing.
+    let state = GameUiState {
+        analysis_chart: GameUiAnalysisChart::PitchAngularAcceleration,
+        ..state
+    };
+    let view = game_ui_view(&state, &context(&session, difficulty(), &platform)).unwrap();
+    let GameUiControlContent::Chart { plot, .. } = &control(&view, "game-analysis-plot").content
+    else {
+        panic!("expected shared plot");
+    };
+    let estimates = record.acceleration_estimates();
+    let expected: Vec<f64> = estimates
+        .iter()
+        .filter_map(|estimate| {
+            estimate.map(|estimate| estimate.angular_acceleration_body_rad_s2[1])
+        })
+        .collect();
+    let shown: Vec<f64> = plot.series[0]
+        .points
+        .iter()
+        .map(|point| value_at(plot, point))
+        .collect();
+    assert_eq!(shown.len(), expected.len());
+    for (shown, expected) in shown.iter().zip(&expected) {
+        assert!((shown - expected).abs() < 1e-6, "{shown} vs {expected}");
+    }
+}
+
+#[test]
+fn reference_toggles_default_off_switch_and_reset_for_a_new_flight() {
+    use birdman_game_app::application::ReferenceController;
+    let session = finalized();
+    let platform = platform();
+    let context = context(&session, difficulty(), &platform);
+    let state = GameUiState {
+        result_tab: GameUiResultTab::Analysis,
+        ..GameUiState::default()
+    };
+    assert!(
+        ReferenceController::ALL
+            .into_iter()
+            .all(|reference| !state.reference_enabled(reference))
+    );
+    // Switching on requests lazy generation exactly once per switch-on.
+    let update = update_game_ui(
+        &state,
+        GameUiAction::ToggleReference {
+            reference: ReferenceController::HandsOff {},
+        },
+        &context,
+    )
+    .unwrap();
+    assert!(
+        update
+            .state
+            .reference_enabled(ReferenceController::HandsOff {})
+    );
+    assert_eq!(
+        update.effects,
+        vec![GameUiEffect::Reference {
+            reference: ReferenceController::HandsOff {}
+        }]
+    );
+    // Switching off requests no generation.
+    let update = update_game_ui(
+        &update.state,
+        GameUiAction::ToggleReference {
+            reference: ReferenceController::HandsOff {},
+        },
+        &context,
+    )
+    .unwrap();
+    assert!(
+        !update
+            .state
+            .reference_enabled(ReferenceController::HandsOff {})
+    );
+    assert!(update.effects.is_empty());
+    // Each reference switches independently.
+    let mut state = state;
+    for reference in ReferenceController::ALL {
+        state = update_game_ui(
+            &state,
+            GameUiAction::ToggleReference { reference },
+            &context,
+        )
+        .unwrap()
+        .state;
+    }
+    assert!(
+        ReferenceController::ALL
+            .into_iter()
+            .all(|reference| state.reference_enabled(reference))
+    );
+    // Returning to Title for a new flight resets every toggle to off.
+    let update = update_game_ui(
+        &state,
+        GameUiAction::Session {
+            command: SessionCommand::ReturnToTitle {},
+        },
+        &context,
+    )
+    .unwrap();
+    assert!(
+        ReferenceController::ALL
+            .into_iter()
+            .all(|reference| !update.state.reference_enabled(reference))
+    );
+}
+
+#[test]
+fn reference_curves_overlay_standard_panels_with_legend_and_expanded_axes() {
+    use birdman_game_app::application::ReferenceController;
+    let session = finalized();
+    let platform = platform();
+    let own_duration = session.flight_record().unwrap().duration_seconds().unwrap();
+    let mut application = birdman_game_app::application::ApplicationSession::default();
+    application.ensure_reference_record(ReferenceController::HandsOff {});
+    let reference = application
+        .reference_record(ReferenceController::HandsOff {})
+        .expect("hands-off reference generated");
+    let reference_duration = reference.duration_seconds().unwrap();
+    assert!(reference_duration > own_duration);
+    let reference_max_altitude = reference
+        .samples()
+        .iter()
+        .map(|sample| sample.telemetry.altitude_m)
+        .fold(f64::NEG_INFINITY, f64::max);
+
+    let mut supplied = context(&session, difficulty(), &platform);
+    supplied.reference_records = vec![(ReferenceController::HandsOff {}, reference)];
+    let model = birdman_game_core::AircraftModel::try_new(
+        4.0,
+        birdman_game_core::InertiaTensor::diagonal(2.0, 3.0, 4.0).unwrap(),
+        1.0,
+        -0.2,
+        -0.5,
+        0.5,
+        1.0,
+        2.0,
+        [0.0; 3],
+        [birdman_game_core::TailActuatorLimits::try_new([-0.2, 0.2], 1.0).unwrap(); 2],
+    )
+    .unwrap();
+    supplied.record_aircraft = Some(GameUiRecordAircraft {
+        model,
+        gravity: birdman_game_core::Gravity::try_new(9.80665).unwrap(),
+    });
+
+    let mut toggles = [false; 4];
+    toggles[ReferenceController::HandsOff {}.index()] = true;
+    for (chart, own_series, reference_series) in [
+        (GameUiAnalysisChart::Altitude, 1, 1),
+        (GameUiAnalysisChart::Speed, 2, 1),
+        (GameUiAnalysisChart::AngularVelocity, 3, 3),
+        (GameUiAnalysisChart::PitchAngularAcceleration, 1, 1),
+        (GameUiAnalysisChart::FlowAngles, 2, 1),
+        (GameUiAnalysisChart::CenterOfGravity, 4, 2),
+        (GameUiAnalysisChart::DragBreakdown, 3, 3),
+        (GameUiAnalysisChart::ElevatorAngle, 1, 1),
+        (GameUiAnalysisChart::EnergyBalance, 4, 1),
+        (GameUiAnalysisChart::EnergyHeight, 1, 1),
+        (GameUiAnalysisChart::SinkAndGlide, 2, 1),
+        // Non-standard panels keep the player series alone.
+        (GameUiAnalysisChart::Attitude, 3, 0),
+    ] {
+        let state = GameUiState {
+            result_tab: GameUiResultTab::Analysis,
+            analysis_chart: chart,
+            analysis_time_seconds: 0.015,
+            reference_toggles: toggles,
+            ..GameUiState::default()
+        };
+        let view = game_ui_view(&state, &supplied).unwrap();
+        let GameUiControlContent::Chart { plot, .. } =
+            &control(&view, "game-analysis-plot").content
+        else {
+            panic!("expected shared plot");
+        };
+        assert_eq!(
+            plot.series.len(),
+            own_series + reference_series,
+            "chart {chart:?}"
+        );
+        for series in &plot.series[own_series..] {
+            assert!(
+                series.label.starts_with("参照: hands-off "),
+                "chart {chart:?} label {}",
+                series.label
+            );
+            assert!(!series.points.is_empty(), "chart {chart:?}");
+        }
+        // The legend carries the reference labels.
+        for series in &plot.series[own_series..] {
+            assert!(
+                plot.presentation
+                    .legend
+                    .iter()
+                    .any(|legend| legend.label == series.label),
+                "chart {chart:?} legend {}",
+                series.label
+            );
+        }
+        // The cursor stays on the player series alone.
+        assert!(plot.cursor_points.len() <= own_series, "chart {chart:?}");
+        if reference_series > 0 {
+            // The time axis expands to the longer reference flight.
+            assert!(
+                (plot.x_maximum - reference_duration).abs() < 1e-9,
+                "chart {chart:?} x_maximum {}",
+                plot.x_maximum
+            );
+        }
+    }
+    // The value axis includes reference values.
+    let state = GameUiState {
+        result_tab: GameUiResultTab::Analysis,
+        analysis_chart: GameUiAnalysisChart::Altitude,
+        reference_toggles: toggles,
+        ..GameUiState::default()
+    };
+    let view = game_ui_view(&state, &supplied).unwrap();
+    let GameUiControlContent::Chart { plot, .. } = &control(&view, "game-analysis-plot").content
+    else {
+        panic!("expected shared plot");
+    };
+    assert!(plot.y_maximum >= reference_max_altitude);
+    // Toggle buttons are present and reflect the selection.
+    let button = control(&view, "game-analysis-reference-hands-off");
+    assert!(matches!(
+        button.content,
+        GameUiControlContent::Button {
+            presentation: GameUiButtonPresentation::Choice { selected: true, .. },
+            ..
+        }
+    ));
+    for id in [
+        "game-analysis-reference-default-rate",
+        "game-analysis-reference-autopilot-slew010",
+        "game-analysis-reference-autopilot-exp06-g0110",
+    ] {
+        assert!(matches!(
+            control(&view, id).content,
+            GameUiControlContent::Button {
+                presentation: GameUiButtonPresentation::Choice {
+                    selected: false,
+                    ..
+                },
+                ..
+            }
+        ));
+    }
+    // With every toggle off, no reference series is drawn.
+    let state = GameUiState {
+        reference_toggles: [false; 4],
+        ..state
+    };
+    let view = game_ui_view(&state, &supplied).unwrap();
+    let GameUiControlContent::Chart { plot, .. } = &control(&view, "game-analysis-plot").content
+    else {
+        panic!("expected shared plot");
+    };
+    assert_eq!(plot.series.len(), 1);
+    assert!((plot.x_maximum - own_duration).abs() < 1e-9);
+    // Archived playback shows neither toggle buttons nor reference curves.
+    let metadata = birdman_game_format::FlightRecordIdentityMetadata::Unspecified;
+    let mut archived = context(&session, difficulty(), &platform);
+    archived.archived_identity = Some(&metadata);
+    archived.reference_records = vec![(ReferenceController::HandsOff {}, reference)];
+    let state = GameUiState {
+        result_tab: GameUiResultTab::Analysis,
+        analysis_chart: GameUiAnalysisChart::Altitude,
+        reference_toggles: toggles,
+        ..GameUiState::default()
+    };
+    let view = game_ui_view(&state, &archived).unwrap();
+    assert!(
+        !view
+            .panels
+            .iter()
+            .flat_map(|panel| &panel.controls)
+            .any(|control| control.id.starts_with("game-analysis-reference-"))
+    );
+    let GameUiControlContent::Chart { plot, .. } = &control(&view, "game-analysis-plot").content
+    else {
+        panic!("expected shared plot");
+    };
+    assert_eq!(plot.series.len(), 1);
 }
 
 fn out_of_envelope_limits() -> HybridLimits {

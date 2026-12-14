@@ -1723,6 +1723,86 @@ fn demo_record_flies_a_gentle_arc_to_water_contact() {
 }
 
 #[test]
+fn reference_records_fly_neutral_input_to_water_contact_and_cache_by_conditions() {
+    let mut application = ApplicationSession::default();
+    for reference in ReferenceController::ALL {
+        assert!(application.reference_record(reference).is_none());
+        application.ensure_reference_record(reference);
+        let record = application
+            .reference_record(reference)
+            .unwrap_or_else(|| panic!("reference {reference:?} generated"));
+        assert_eq!(
+            record.finalization().unwrap().reason,
+            SessionEndReason::WaterContact,
+            "reference {reference:?}"
+        );
+        assert!(record.duration_seconds().unwrap() > 0.0);
+        assert!(!record.samples().is_empty());
+        // Neutral input throughout: zero intent, zero rate target, held
+        // pilot position on every recorded tick that carries an input.
+        for sample in record.samples() {
+            if let Some(input) = sample.controls.input_from_previous {
+                assert_eq!(input.manual_intent().nose_up(), 0.0);
+                assert_eq!(input.manual_intent().turn_right(), 0.0);
+                assert_eq!(input.desired_body_rate().pitch_rad_per_second(), 0.0);
+                assert_eq!(input.desired_body_rate().yaw_rad_per_second(), 0.0);
+                assert_eq!(
+                    input.pilot_position_command(),
+                    TailPilotPositionCommand::Hold
+                );
+            }
+        }
+        // The execution mode is Automatic for bundled controllers and
+        // Manual for hands-off.
+        let mode = record
+            .header()
+            .execution
+            .and_then(|execution| execution.builtin_mode());
+        match reference {
+            ReferenceController::Bundled { .. } => {
+                assert_eq!(mode, Some(ControlMode::Automatic), "{reference:?}")
+            }
+            ReferenceController::HandsOff {} => {
+                assert_eq!(mode, Some(ControlMode::Manual), "{reference:?}")
+            }
+        }
+    }
+    // A second request under unchanged conditions reuses the cached record.
+    let address = application
+        .reference_record(ReferenceController::HandsOff {})
+        .unwrap()
+        .samples()
+        .as_ptr();
+    application.ensure_reference_record(ReferenceController::HandsOff {});
+    assert_eq!(
+        application
+            .reference_record(ReferenceController::HandsOff {})
+            .unwrap()
+            .samples()
+            .as_ptr(),
+        address
+    );
+    // Changing the difficulty selection discards every cached reference.
+    execute(&mut application, SessionCommand::OpenSetup {});
+    execute(
+        &mut application,
+        SessionCommand::SelectWeather {
+            weather: WeatherClass::Calm,
+        },
+    );
+    for reference in ReferenceController::ALL {
+        assert!(application.reference_record(reference).is_none());
+    }
+    // Regeneration under the new weather succeeds again.
+    application.ensure_reference_record(ReferenceController::HandsOff {});
+    assert!(
+        application
+            .reference_record(ReferenceController::HandsOff {})
+            .is_some()
+    );
+}
+
+#[test]
 fn attract_playback_resumes_after_external_availability_recovers() {
     let mut application = ApplicationSession::default();
     execute(&mut application, SessionCommand::EnterAttract {});

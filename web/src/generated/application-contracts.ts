@@ -1415,6 +1415,12 @@ export type GameUiAction = {
     readonly chart: GameUiAnalysisChart;
     readonly kind: "set_analysis_chart";
 } | {
+    readonly kind: "toggle_reference";
+    /**
+     * Reference to switch.
+     */
+    readonly reference: ReferenceController;
+} | {
     readonly kind: "set_pause_overlay";
     /**
      * Requested overlay.
@@ -1645,7 +1651,24 @@ export type GameUiResultTab = "summary" | "analysis";
 /**
  * Plot generated from the retained record.
  */
-export type GameUiAnalysisChart = "map" | "altitude" | "speed" | "attitude" | "angular_velocity" | "acceleration" | "flow_angles" | "tail_torque" | "input_history" | "center_of_gravity" | "drag_breakdown" | "kinetic_energy" | "energy_balance" | "energy_loss_rate" | "sink_and_glide" | "load_factor" | "wind";
+export type GameUiAnalysisChart = "map" | "altitude" | "speed" | "attitude" | "angular_velocity" | "pitch_angular_acceleration" | "acceleration" | "flow_angles" | "tail_torque" | "input_history" | "center_of_gravity" | "drag_breakdown" | "elevator_angle" | "kinetic_energy" | "energy_balance" | "energy_height" | "energy_loss_rate" | "sink_and_glide" | "load_factor" | "wind";
+/**
+ * Reference flight selectable for overlay on the result analysis charts.
+ *
+ * A reference flight is generated under the player flight's aircraft,
+ * weather and seed with neutral input. Bundled controllers fly with
+ * Automatic assistance; hands-off flies Manual with zero intent, zero
+ * rate target and the pilot position held at its trim position.
+ */
+export type ReferenceController = {
+    /**
+     * Bundled controller to fly.
+     */
+    readonly controller: BundledControllerKind;
+    readonly kind: "bundled";
+} | {
+    readonly kind: "hands_off";
+};
 /**
  * Exclusive pause overlay.
  */
