@@ -1180,6 +1180,10 @@ fn init_payload(
             p.requested_mode = 0;
             0.0
         }
+        ControlMode::Assist => {
+            p.requested_mode = 3;
+            0.0
+        }
         ControlMode::Shared(authority) => {
             p.requested_mode = 1;
             authority.value()

@@ -393,7 +393,7 @@ pub(super) fn controller_observation(
         }
     };
     values[39] = match mode {
-        ControlMode::Manual => 0.0,
+        ControlMode::Manual | ControlMode::Assist => 0.0,
         ControlMode::Shared(a) => a.value(),
         ControlMode::Automatic => 1.0,
     };

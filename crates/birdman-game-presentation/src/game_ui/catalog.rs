@@ -26,6 +26,7 @@ pub(super) fn assistance(level: AssistanceLevel) -> (&'static str, u32, &'static
         AssistanceLevel::Assisted => ("混合", 1, "入力と制御器の指令を混合"),
         AssistanceLevel::Light => ("軽い支援（旧設定）", 2, "記録時の支援区分"),
         AssistanceLevel::Manual => ("手動", 3, "入力を尾翼へ反映"),
+        AssistanceLevel::Assist => ("アシスト", 4, "手動操舵に昇降舵の角速度減衰を加算"),
     }
 }
 

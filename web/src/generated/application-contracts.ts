@@ -1550,7 +1550,7 @@ export type InformationLevel = "full" | "standard" | "minimal" | "realistic" | "
 /**
  * Controller category resolved from the Assistance axis.
  */
-export type AssistanceLevel = "strong" | "assisted" | "light" | "manual";
+export type AssistanceLevel = "strong" | "assisted" | "light" | "assist" | "manual";
 /**
  * Weather classification attached to a versioned scenario catalog.
  */

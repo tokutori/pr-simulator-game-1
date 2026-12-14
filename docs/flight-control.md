@@ -16,8 +16,9 @@
 | `TailPilotIntent` | normalized nose-up/right-turn。各閉区間[-1,1] |
 | `TailRateTarget` | body正方向のpitch q / yaw r目標。入力ownerが選択controllerの軸別使用範囲へ写像する |
 | `TailIncidence` | 水平・垂直尾翼のphysical effective incidence。principal angleの閉区間±π rad。機械stopは機体JSONで指定 |
-| `TailPilotPositionCommand` | 身体位置の`Set`要求または`Hold` |
-| `ControlMode` | Manual、Shared（authority）、Automaticの直和型 |
+| `PilotPositionDemand` | 入力ownerが作る身体位置需要。`TailPilotPositionCommand`の`Set`要求または`Hold`を包む境界型 |
+| `TailPilotPositionCommand` | 身体位置の`Set`要求または`Hold`。`PilotPositionDemand`の中身 |
+| `ControlMode` | Manual、Assist、Shared（authority）、Automaticの直和型 |
 | `TailFlightTickState` | body/pilot state、二系統incidence、保持pilot target、固定長PID memory、整数tickの単一正本 |
 
 - 独立したroll入力は持たない。
@@ -30,8 +31,16 @@ FBW authorityは舵指令だけに適用する。Manualはpilot指令、Automati
 u=(1-a)u_{pilot}+a u_{FBW}
 ```
 
+Assistは混合を行わない。手動操舵感度を維持し、昇降舵へ角速度減衰 $K_q=0.2\ \mathrm{s}$ を加算する。方向舵は手動指令だけとする。
+
+```math
+\delta_e=\mathrm{clamp}(\delta_{e,pilot}+K_q q),\qquad \delta_r=\delta_{r,pilot}
+```
+
+clampは既存のcontroller使用角範囲へ適用する。記録のfeedback成分は減衰項 $K_q q$ だけとし、PID cascadeの積分はManualと同じく凍結する。迎角guardは組込み経路で従来どおり適用する。
+
 - Informationは表示だけへ作用する。
-- 現行の選択は手動・混合・自動の3種で、authorityは0・controller JSONのA・1へ解決する。同梱Aは0.5で、既定の選択は混合とする。
+- 現行の選択は手動・アシスト・混合・自動の4種である。手動・混合・自動のauthorityは0・controller JSONのA・1へ解決し、アシストはauthorityを持たない。同梱Aは0.5で、既定の選択は混合とする。
 - 旧LightとExpertの現行選択は同じ混合へ正規化する。archiveの記録時の分類と値は元のmetadataを保持する。
 - 封印した実効`ControlMode`をUI・記録・PBへ使い、保存後に現在のAssistanceやcontrollerから再解決しない。
 - 身体の位置目標は舵authorityと独立であり、Automaticでも入力できる。
@@ -60,13 +69,19 @@ u_n=K_p e_n+I_n+K_d D_n
 
 ## 外部controller
 
-- 入出力: Wasm・SITL・HITLは共有観測と設定を受け、水平・垂直尾翼の最終要求角を返す。hostは有限値を認可し、同じ物理stop/slewへ渡す。組込みのPID・mix・迎角/身体guardは外部出力へ重ねて適用しない。
+- 入出力: Wasm・SITL・HITLは共有観測と設定を受け、水平・垂直尾翼の最終要求角を返す。hostは有限値を認可し、同じ物理stop/slewへ渡す。組込みのPID・mix・迎角/身体guardは外部出力へ重ねて適用しない。UIは外部制御時の迎角保護を「なし（外部制御）」と表示する。Initの要求mode符号はManual=0、Shared=1、Automatic=2、Assist=3とする。
 - 候補と履歴: Evaluateは未採用候補である。物理採用後のAcceptedに実時間と実hardwareを返し、協調sample guestが同じ区間だけ積分・D履歴をcommitする。0秒・取消ではguest履歴を保持する。任意の外部firmware内部をhostがrollbackする契約は置かない。
 - SITL: 応答待ちのtick予算を保持し、EvaluateとAcceptedは各要求の発行から5秒以内に応答を受理する。一時停止中も発行時の期限を保ち、期限超過をDeadlineMissedとして記録する。
 - 障害処理: Wasm/SITL faultは接続を有界に終了し、中立要求を共通hardwareへ渡して飛行を継続する。
 - 実行policy: SITLの有界応答はpolicy 2、組込み・Wasm・HITLはpolicy 1で比較条件を識別する。保存済みのSITL policy 1記録は元の実行identityで読み込む。
 - HITL: Frameは描画と生観測を通知し、ownerが認可したWakeと完了だけで100 Hzの物理採用を進める。期限超過・切断は最後の採用境界で飛行を終了し、採用済みstate/recordを巻き戻さない。
 - Pauseと終了: AwaitEvaluateは同sequenceの取消Accepted/ACKで解決してから次Evaluateを送る。AwaitAcceptedは既に採用した境界の通知を完了する。Finishを一度送り、ACKまたは100 msの終了期限後にCloseを一度要求し、Closed後に資源を回収する。
+
+### 仮想重心センサー境界
+
+- 身体位置需要は入力ownerだけが作る。`PilotPositionDemand`がその境界型であり、キーボード・ゲームパッド・タッチ・専用コントローラ機器の需要はこの型でtickへ入る。
+- 制御器出力は尾翼角だけである。組込みの`TailControlCommands`と外部の`TailIncidenceRequest`には重心・身体位置のfieldが無く、制御器は身体目標を能動的に作れない。この性質は出力型の網羅的分解試験で固定する。
+- 迎角guardの身体目標絞り込みは保護として残る。guardは入力ownerの需要をtrim側へ狭めるだけであり、新しい需要を作らない。
 
 ## actuatorと区間の採用
 
@@ -78,7 +93,7 @@ u_n=K_p e_n+I_n+K_d D_n
 
 ### 局所迎角差と尾翼角の評価
 
-- Manual・Shared・Automaticの全てで、authority・slewから導いた保持incidenceを一度採用し、全RK4 stageと公開stateで同じ値を評価する。
+- Manual・Assist・Shared・Automaticの全てで、指令合成・slewから導いた保持incidenceを一度採用し、全RK4 stageと公開stateで同じ値を評価する。
 - 局所迎角差と尾翼角の合計が通常域を超える場合は、[共有空力の全域継続](flight-dynamics.md#通常流域と全域継続)によって局所線型式からplate荷重へ滑らかに移る。
 - 公開stateは非接触時のweighted endpoint、接触時の同時刻terminal stateである。風の領域外・非有限計算等の失敗は元のcause/site/stageを保持し、最後の有効stateとrecordを保持する。
 - endpointの直接評価はstageを`None`とし、Fourth stageと区別する。
@@ -87,7 +102,7 @@ u_n=K_p e_n+I_n+K_d D_n
 
 - `TailAngleOfAttackGuard`は検証済みprofileに保持するoptional policyである。
 - 公開Playableの設定はdatum alpha運用帯[-0.09,+0.09] rad、身体目標の絞り込み開始割合0.5、preview 1.0 s、pitch gain 1.6 sとし、基準alphaはtrimのdatum alphaである。
-- Manual・Shared・Automaticに同じpolicyを適用し、元のauthority、q/r gain、slewを維持する。
+- Manual・Assist・Shared・Automaticに同じpolicyを適用し、元の指令合成、q/r gain、slewを維持する。
 - これらは通常運用帯へ操縦を補助する合成controllerの設計値である。
 
 - guardはdatum $O$ で同じ風場を評価し、対地速度から風を引いてbodyへ変換した速度の`atan2(down, forward)`を使う。
@@ -319,7 +334,10 @@ S_h(v)=\frac{v^2}{2A}+\frac{r(Ah-r)}{2A}
 - ゲームパッドは割り当てたnose-up・right-turn・身体軸だけを読む。
 - キー解放は`Hold`、取得済みゲームパッドの身体軸は`Set`とする。
 
-- 同時に有効な操縦機器は1つとし、切替・切断・非表示・overlay移行時に保留中の押下・軸値を破棄する。
+- 入力は舵チャネル（nose-up・right-turn）と重心チャネル（身体目標）に分ける。各チャネルの所有者は1つとし、所有者はチャネルごとに独立に決まる。機器は両チャネルを持つ場合と、片方だけを持つ場合がある。
+- チャネルの取得は他チャネルの所有者を解除しない。J/Lの押下は重心チャネルだけを取得し、ゲームパッド操舵は継続する。舵キーの押下は舵チャネルだけを取得し、ゲームパッド身体軸は継続する。
+- 重心チャネルの競合時だけ、ゲームパッド身体軸はpickup再取得を要する。競合した所有者の解放後、身体軸が保持目標を横切った次のtickから位置を指示する。
+- 切断・非表示・overlay移行時は対象チャネルの保留中の押下・軸値を破棄する。
 - 身体目標は直前の有効値へ保持し、再接続時は中立確認と明示的な再取得を要求する。
 - 絶対位置軸への切替では目標との不連続を防ぐpickupを行う。
 - Menuイベントを同じtickのFlight指令へ転用しない。
@@ -333,7 +351,8 @@ S_h(v)=\frac{v^2}{2A}+\frac{r(Ah-r)}{2A}
 - 保護停止後は同じ指の移動方向を反転すると、その位置を新しい操作起点として、停止目標から指の移動量に応じた位置を指示する。停止動作が完了すると身体の移動を再開する。
 - スライダーのつまみは取得中の指の位置を示し、指を離すと最後に保持した身体目標の位置へ戻る。再び触れる際は保持目標とのpickupを行う。
 - 2つの領域は指IDを別々に捕捉する。片側の解放・取消はその領域だけを退役し、領域外のドラッグは視点移動へ渡す。
-- タッチ・キーボード・ゲームパッドは共通ownerで引き継ぐ。新しいキー押下、または中立確認後のゲームパッド操作でタッチを退役し、古い指の移動では再取得しない。ゲームパッドの身体軸は引き続きpickupを必要とする。
+- タッチのスティックとスライダーは独立したチャネル所有者である。スティック取得は舵チャネルだけ、スライダー取得は重心チャネルだけを取得し、他チャネルの所有者は継続する。片側の解放・取消はそのチャネルだけを退役する。
+- 新しい舵キー押下はタッチスティックだけを、J/L押下はタッチスライダーだけを退役し、古い指の移動では再取得しない。中立確認後のゲームパッド舵操作はタッチスティックだけを引き継ぐ。ゲームパッドの身体軸は引き続きpickupを必要とする。
 - Pause・focus喪失・非表示・画面や表示方式の変更で捕捉を終了し、再開後は新しい接触を要求する。メニューの接触は操縦へ転用しない。
 - 配置、指原点・軸値、身体目標の選定と再取得は共有Rustが所有する。両描画adapterは生の指ID・段階・位置・矩形を通知し、共有の表示値を反映する。
 
@@ -346,16 +365,16 @@ S_h(v)=\frac{v^2}{2A}+\frac{r(Ah-r)}{2A}
 - 製品ID、入力timestamp、pollごとのobject同一性を接続識別へ使わない。
 - これは[Gamepad API](https://www.w3.org/TR/gamepad/)のindex・イベント契約に基づく。
 
-- 取得状態は未選択、中立待ち、舵有効・身体pickup待ち、全軸有効の直和型とする。
-- 全割当軸の中立確認前は舵0と保持身体目標を返す。
-- 中立後は舵mappingを受理し、身体軸だけを保持する。
+- 取得状態は舵チャネルと重心チャネルで独立に持つ。舵は未選択・中立待ち・有効、身体軸は未選択・中立待ち・pickup待ち・有効の直和型とする。
+- 舵軸の中立確認前は舵0を返し、身体軸の取得はその影響を受けない。
+- 中立後は舵mappingを受理し、身体軸はpickup成立まで保持する。
 - 身体軸の絶対mappingが保持目標に一致するか、前後sampleで目標を交差するとpickup成立とする。
 - 成立sampleは保持目標を返し、次sampleから通常mappingへ移る。
 - 保持目標0では中立sampleでpickupも成立する。
 - 許容幅、offset、追加rate limitは設けない。
 - 操作上の妥当性は実機で個別に検証する。
 
-- キーボードの操縦キーを優先し、押下時・押下中はゲームパッドを中立待ちへ戻す。
+- キーボードの舵キーは舵チャネルを優先し、押下時・押下中はゲームパッド舵を中立待ちへ戻す。J/Lは重心チャネルだけを取得し、ゲームパッド舵を解除しない。解放後は身体軸のpickup再取得を要する。
 - blur、suspend、resume、resetも再armするが、同じ接続がある間は選択indexを維持する。
 - resetだけは新Flightのsnapshotから身体目標を初期化する。
 - 停止中も接続世代を記録し、古い中立確認を流用しない。
@@ -384,7 +403,8 @@ S_h(v)=\frac{v^2}{2A}+\frac{r(Ah-r)}{2A}
 ## 検証範囲
 
 - 非有限command、範囲外authority、不正actuator limit・timestep、travel外stateを型付きエラーとし、途中のactuator状態を公開しない。
-- Manual/Automaticの端点、Sharedの各軸混合、飽和、slew、境界値、拒否後の入力状態不変、決定性を検査する。
+- Manual/Automaticの端点、Assistの減衰加算とclamp、Sharedの各軸混合、飽和、slew、境界値、拒否後の入力状態不変、決定性を検査する。
+- J/L押下中のゲームパッド操舵継続と解放後の身体軸pickup、タッチスティック・スライダーの独立所有を検査する。
 - feedbackの軸符号、極端な有限rate、合成roll momentを含む閉ループ減衰も確認する。
 
 - 移動質量は無外力時の運動量・角運動量、非対称姿勢の慣性連成、移動限界、急変、数値収束、100 Hzの誤差を検査する。

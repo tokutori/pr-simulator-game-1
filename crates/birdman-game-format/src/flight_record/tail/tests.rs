@@ -1948,3 +1948,79 @@ fn schema_eleven_records_carry_no_drag_breakdown() {
         Some(FlightRecordFormatError::InvalidRecord)
     );
 }
+
+#[test]
+fn assist_record_round_trips_and_separates_personal_best_key() {
+    use birdman_game_core::ControlMode;
+    let hashes = crate::FlightRecordSourceFingerprints {
+        scenario: [1; 32],
+        aircraft: [2; 32],
+        environment: [3; 32],
+        physics_build: [4; 32],
+    };
+    let mut keys = Vec::new();
+    for (assistance, mode, document_mode) in [
+        (
+            AssistanceLevel::Manual,
+            ControlMode::Manual,
+            crate::FlightRecordControlMode::Manual,
+        ),
+        (
+            AssistanceLevel::Assist,
+            ControlMode::Assist,
+            crate::FlightRecordControlMode::Assist,
+        ),
+        (
+            AssistanceLevel::Assisted,
+            ControlMode::Shared(birdman_game_core::FbwAuthority::try_new(0.5).unwrap()),
+            crate::FlightRecordControlMode::Shared { authority: 0.5 },
+        ),
+        (
+            AssistanceLevel::Strong,
+            ControlMode::Automatic,
+            crate::FlightRecordControlMode::Automatic,
+        ),
+    ] {
+        let mut record = current_document();
+        record.header.difficulty = DifficultySettings::custom(
+            InformationLevel::Realistic,
+            assistance,
+            WeatherClass::Typical,
+        )
+        .into();
+        record.header.control_mode = Some(document_mode);
+        // The document round-trips through JSON with its assistance and mode.
+        let decoded =
+            TailFlightRecordDocument::decode_json(&record.encode_json().unwrap()).unwrap();
+        assert_eq!(decoded, record);
+        assert_eq!(
+            decoded.header.difficulty.resolved_settings().assistance(),
+            assistance
+        );
+        assert_eq!(
+            decoded.recorded_execution().unwrap(),
+            Some(birdman_game_core::ControllerExecution::BuiltIn { mode })
+        );
+        keys.push(tail_key(&record, mode, hashes).unwrap().unwrap());
+    }
+    // Every assistance/mode pair keys separately; existing hash codes are
+    // unchanged, so previously saved records keep their keys.
+    for (index, key) in keys.iter().enumerate() {
+        for other in &keys[index + 1..] {
+            assert_ne!(key, other);
+        }
+    }
+    // Legacy assistance names still decode, including the retired Light.
+    for (name, expected) in [
+        ("\"strong\"", AssistanceLevel::Strong),
+        ("\"assisted\"", AssistanceLevel::Assisted),
+        ("\"light\"", AssistanceLevel::Light),
+        ("\"assist\"", AssistanceLevel::Assist),
+        ("\"manual\"", AssistanceLevel::Manual),
+    ] {
+        assert_eq!(
+            serde_json::from_str::<AssistanceLevel>(name).unwrap(),
+            expected
+        );
+    }
+}

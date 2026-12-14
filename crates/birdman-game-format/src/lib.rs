@@ -453,8 +453,10 @@ pub enum AssistanceLevel {
     Strong,
     /// Shared pilot and FBW authority.
     Assisted,
-    /// Limited FBW authority.
+    /// Limited FBW authority retained for recorded legacy selections.
     Light,
+    /// Pilot surface commands plus elevator pitch-rate damping.
+    Assist,
     /// Pilot-only surface commands.
     Manual,
 }

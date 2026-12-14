@@ -63,6 +63,8 @@ impl FlightRecordBuildProvenance {
 pub enum FlightRecordControlMode {
     /// Full pilot authority.
     Manual,
+    /// Pilot authority plus elevator pitch-rate damping.
+    Assist,
     /// Exact pilot/FBW blend used by the flight.
     Shared {
         /// FBW contribution in [0, 1].
@@ -76,6 +78,7 @@ impl From<ControlMode> for FlightRecordControlMode {
     fn from(mode: ControlMode) -> Self {
         match mode {
             ControlMode::Manual => Self::Manual,
+            ControlMode::Assist => Self::Assist,
             ControlMode::Shared(authority) => Self::Shared {
                 authority: authority.value(),
             },
@@ -88,6 +91,7 @@ impl FlightRecordControlMode {
     pub(super) fn to_core(self) -> Result<ControlMode, FlightRecordFormatError> {
         match self {
             Self::Manual => Ok(ControlMode::Manual),
+            Self::Assist => Ok(ControlMode::Assist),
             Self::Shared { authority } => FbwAuthority::try_new(authority)
                 .map(ControlMode::Shared)
                 .map_err(|_| FlightRecordFormatError::InvalidRecord),

@@ -7,7 +7,8 @@ use vstd::prelude::*;
 
 mod pilot_position;
 pub use pilot_position::{
-    TailPilotPositionCommand, TailPilotPositionIntent, TailPilotPositionMapping,
+    PilotPositionDemand, TailPilotPositionCommand, TailPilotPositionIntent,
+    TailPilotPositionMapping,
 };
 
 mod actuator;

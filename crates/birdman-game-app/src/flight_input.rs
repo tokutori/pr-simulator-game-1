@@ -1,4 +1,9 @@
-//! Shared keyboard admission, gamepad acquisition and per-tick pilot demand.
+//! Shared keyboard admission, per-channel device ownership and per-tick pilot demand.
+//!
+//! Surface demand (nose-up/right-turn) and pilot-position demand are
+//! independent channels. Each channel has one owner at a time: keyboard,
+//! gamepad, or touch. Taking one channel never retires the other channel;
+//! a pilot-channel conflict only rearms gamepad body-axis pickup.
 
 use birdman_game_core::{
     PHYSICS_HZ, TailControlError, TailFlightTickInput, TailPilotIntent, TailPilotMotionAdmission,
@@ -198,40 +203,51 @@ struct FlightTouchDevice {
     pilot_retake: Option<f64>,
 }
 
-/// Shared takeover state for the selected gamepad connection.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum FlightGamepadAcquisition {
+/// Owner of one input channel. Surface and pilot-position channels are
+/// owned independently, so devices may split the two channels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ChannelOwner {
+    /// No device currently supplies this channel.
+    #[default]
+    None,
+    /// Accepted keyboard keys supply this channel.
+    Keyboard,
+    /// The selected gamepad supplies this channel.
+    Gamepad,
+    /// An admitted touch control supplies this channel.
+    Touch,
+}
+
+/// Gamepad surface-channel acquisition for the selected connection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum GamepadSurfaceAcquisition {
     /// No connected gamepad is selected.
     #[default]
     Unselected,
-    /// All configured axes must first return to their neutral zone.
-    WaitingNeutral {
-        /// Selected physical connection.
-        identity: FlightDeviceIdentity,
-    },
-    /// Pilot target stays held until the axis crosses the confirmed target.
-    WaitingPilot {
-        /// Selected physical connection.
-        identity: FlightDeviceIdentity,
-        /// Previous normalized axis position used to detect target crossing.
-        previous_target: f64,
-    },
-    /// The selected gamepad owns all three admitted axes.
-    Active {
-        /// Selected physical connection.
-        identity: FlightDeviceIdentity,
-    },
+    /// Surface axes must first return to their neutral zone.
+    WaitingNeutral,
+    /// Surface axes are admitted; ownership is tracked separately because an
+    /// armed gamepad may still yield the channel to touch until deflected.
+    Active,
 }
 
-impl FlightGamepadAcquisition {
-    fn identity(self) -> Option<FlightDeviceIdentity> {
-        match self {
-            Self::Unselected => None,
-            Self::WaitingNeutral { identity }
-            | Self::WaitingPilot { identity, .. }
-            | Self::Active { identity } => Some(identity),
-        }
-    }
+/// Gamepad pilot-channel acquisition for the selected connection.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum GamepadPilotAcquisition {
+    /// No connected gamepad is selected.
+    #[default]
+    Unselected,
+    /// The body axis must first return to its neutral zone.
+    WaitingNeutral,
+    /// The body axis must cross the held target before it supplies demand.
+    /// `previous` is the last axis sample observed while another owner held
+    /// the channel; absent until such a sample exists.
+    WaitingPickup {
+        /// Previous normalized body-axis position.
+        previous: Option<f64>,
+    },
+    /// The body axis supplies pilot-position demand.
+    Active,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -241,7 +257,17 @@ enum PilotRearmSource {
     Touch,
 }
 
-/// Owns fresh-key admission and gamepad takeover independently of platform APIs.
+const SURFACE_KEY_MASK: u16 = FlightControlKey::ArrowUp.bit()
+    | FlightControlKey::ArrowDown.bit()
+    | FlightControlKey::ArrowLeft.bit()
+    | FlightControlKey::ArrowRight.bit()
+    | FlightControlKey::KeyW.bit()
+    | FlightControlKey::KeyS.bit()
+    | FlightControlKey::KeyA.bit()
+    | FlightControlKey::KeyD.bit();
+const PILOT_KEY_MASK: u16 = FlightControlKey::KeyJ.bit() | FlightControlKey::KeyL.bit();
+
+/// Owns fresh-key admission and per-channel takeover independently of platform APIs.
 #[derive(Debug, Default)]
 pub(crate) struct FlightInputState {
     active: bool,
@@ -249,7 +275,11 @@ pub(crate) struct FlightInputState {
     accepted_keys: u16,
     accepted_action_keys: u8,
     keyboard_ramp: [f64; 2],
-    gamepad: FlightGamepadAcquisition,
+    surface_owner: ChannelOwner,
+    pilot_owner: ChannelOwner,
+    gamepad_identity: Option<FlightDeviceIdentity>,
+    gamepad_surface: GamepadSurfaceAcquisition,
+    gamepad_pilot: GamepadPilotAcquisition,
     pilot_rearm_pending: Option<PilotRearmSource>,
     gamepad_pilot_direction: i8,
     pilot_stop_observed: bool,
@@ -269,13 +299,15 @@ impl FlightInputState {
         self.touch = None;
         self.accepted_keys = 0;
         self.keyboard_ramp = [0.0; 2];
+        self.surface_owner = ChannelOwner::None;
+        self.pilot_owner = ChannelOwner::None;
         if !active {
             self.held_keys = 0;
         }
         self.rearm_gamepad();
     }
 
-    /// Admits explicit pointer leases while retaining one active flight device.
+    /// Admits explicit pointer leases, one independent channel per control.
     pub(crate) fn observe_touch(&mut self, sample: FlightTouchObservation) -> bool {
         if !self.active {
             return false;
@@ -286,8 +318,10 @@ impl FlightInputState {
                 .touch
                 .is_some_and(|touch| touch.generation == sample.generation)
             {
-                self.retire_touch();
-                self.rearm_gamepad();
+                match sample.control {
+                    FlightTouchControl::Stick => self.retire_touch_stick(),
+                    FlightTouchControl::PilotSlider => self.retire_touch_slider(),
+                }
             }
             return false;
         }
@@ -308,10 +342,6 @@ impl FlightInputState {
                     return false;
                 }
                 self.touch_generation = sample.generation;
-                self.accepted_keys = 0;
-                self.keyboard_ramp = [0.0; 2];
-                self.pilot_rearm_pending = None;
-                self.rearm_gamepad();
                 self.touch = Some(FlightTouchDevice {
                     generation: sample.generation,
                     stick: None,
@@ -342,6 +372,11 @@ impl FlightInputState {
                     return false;
                 }
                 touch.stick = Some([0.0; 2]);
+                // Surface channel only: pilot demand keeps its current owner.
+                self.accepted_keys &= !SURFACE_KEY_MASK;
+                self.keyboard_ramp = [0.0; 2];
+                self.surface_owner = ChannelOwner::Touch;
+                self.rearm_gamepad_surface();
             }
             (FlightTouchControl::Stick, FlightTouchPhase::Change) => {
                 if touch.stick.is_none() {
@@ -349,7 +384,12 @@ impl FlightInputState {
                 }
                 touch.stick = Some(sample.axes.map(normalized_axis));
             }
-            (FlightTouchControl::Stick, FlightTouchPhase::Release) => touch.stick = None,
+            (FlightTouchControl::Stick, FlightTouchPhase::Release) => {
+                touch.stick = None;
+                if self.surface_owner == ChannelOwner::Touch {
+                    self.surface_owner = ChannelOwner::None;
+                }
+            }
             (FlightTouchControl::PilotSlider, FlightTouchPhase::Acquire) => {
                 if touch.pilot.is_some() {
                     return false;
@@ -361,6 +401,10 @@ impl FlightInputState {
                 touch.pilot_offset = 0.0;
                 touch.pilot_drag_direction = 0;
                 touch.pilot_retake = None;
+                // Pilot channel only: surface demand keeps its current owner.
+                self.accepted_keys &= !PILOT_KEY_MASK;
+                self.pilot_owner = ChannelOwner::Touch;
+                self.conflict_gamepad_pilot();
                 self.pilot_rearm_pending = Some(PilotRearmSource::Touch);
             }
             (FlightTouchControl::PilotSlider, FlightTouchPhase::Change) => {
@@ -387,15 +431,15 @@ impl FlightInputState {
                 touch.pilot_offset = 0.0;
                 touch.pilot_drag_direction = 0;
                 touch.pilot_retake = None;
+                if self.pilot_owner == ChannelOwner::Touch {
+                    self.pilot_owner = ChannelOwner::None;
+                }
                 if self.pilot_rearm_pending == Some(PilotRearmSource::Touch) {
                     self.pilot_rearm_pending = None;
                 }
             }
         }
-        if touch.stick.is_none() && touch.pilot.is_none() {
-            self.retire_touch();
-            self.rearm_gamepad();
-        }
+        self.retire_empty_touch();
         true
     }
 
@@ -407,16 +451,53 @@ impl FlightInputState {
         self.touch.map(|touch| touch.generation)
     }
 
-    fn retire_touch(&mut self) {
-        self.touch = None;
-        if self.pilot_rearm_pending == Some(PilotRearmSource::Touch) {
-            self.pilot_rearm_pending = None;
+    fn retire_empty_touch(&mut self) {
+        if self
+            .touch
+            .is_some_and(|touch| touch.stick.is_none() && touch.pilot.is_none())
+        {
+            self.touch = None;
         }
     }
 
-    fn touch_demand(&mut self, held_target: f64) -> Option<(f64, f64, TailPilotPositionCommand)> {
-        let touch = self.touch.as_mut()?;
-        let [nose_up, turn_right] = touch.stick.unwrap_or([0.0; 2]);
+    fn retire_touch_stick(&mut self) {
+        if let Some(touch) = &mut self.touch {
+            touch.stick = None;
+        }
+        if self.surface_owner == ChannelOwner::Touch {
+            self.surface_owner = ChannelOwner::None;
+        }
+        self.retire_empty_touch();
+    }
+
+    fn retire_touch_slider(&mut self) {
+        if let Some(touch) = &mut self.touch {
+            touch.pilot = None;
+            touch.previous_pilot = None;
+            touch.pilot_picked_up = false;
+            touch.pilot_offset = 0.0;
+            touch.pilot_drag_direction = 0;
+            touch.pilot_retake = None;
+        }
+        if self.pilot_owner == ChannelOwner::Touch {
+            self.pilot_owner = ChannelOwner::None;
+        }
+        if self.pilot_rearm_pending == Some(PilotRearmSource::Touch) {
+            self.pilot_rearm_pending = None;
+        }
+        self.retire_empty_touch();
+    }
+
+    fn retire_touch(&mut self) {
+        self.retire_touch_stick();
+        self.retire_touch_slider();
+        self.touch = None;
+    }
+
+    fn touch_pilot_demand(&mut self, held_target: f64) -> TailPilotPositionCommand {
+        let Some(touch) = self.touch.as_mut() else {
+            return TailPilotPositionCommand::Hold;
+        };
         let mut position = TailPilotPositionCommand::Hold;
         if let Some(value) = touch.pilot {
             if let Some(anchor) = touch.pilot_retake.take() {
@@ -441,45 +522,68 @@ impl FlightInputState {
             }
             touch.previous_pilot = Some(value);
         }
-        Some((nose_up, turn_right, position))
+        position
     }
 
     /// Records one ordered keyboard observation, accepting fresh presses while active.
+    ///
+    /// A fresh surface key takes only the surface channel; a fresh J/L press
+    /// takes only the pilot channel and rearms gamepad body-axis pickup.
     pub(crate) fn observe_key(&mut self, observation: FlightKeyObservation) {
         let bit = observation.key.bit();
         if observation.pressed {
             if self.active && !observation.repeat && self.held_keys & bit == 0 {
-                self.retire_touch();
-                self.accepted_keys |= bit;
-                self.rearm_gamepad();
                 if matches!(
                     observation.key,
                     FlightControlKey::KeyJ | FlightControlKey::KeyL
                 ) {
+                    self.retire_touch_slider();
+                    self.pilot_owner = ChannelOwner::Keyboard;
+                    self.conflict_gamepad_pilot();
                     self.pilot_rearm_pending = Some(PilotRearmSource::Keyboard);
+                } else {
+                    self.retire_touch_stick();
+                    self.surface_owner = ChannelOwner::Keyboard;
+                    self.rearm_gamepad_surface();
                 }
+                self.accepted_keys |= bit;
             }
             self.held_keys |= bit;
         } else {
             self.held_keys &= !bit;
             self.accepted_keys &= !bit;
             if self.pilot_rearm_pending == Some(PilotRearmSource::Keyboard)
-                && self.accepted_keys
-                    & (FlightControlKey::KeyJ.bit() | FlightControlKey::KeyL.bit())
-                    == 0
+                && self.accepted_keys & PILOT_KEY_MASK == 0
             {
                 self.pilot_rearm_pending = None;
+            }
+            if self.accepted_keys & PILOT_KEY_MASK == 0
+                && self.pilot_owner == ChannelOwner::Keyboard
+            {
+                self.pilot_owner = ChannelOwner::None;
+            }
+            if self.accepted_keys & SURFACE_KEY_MASK == 0
+                && self.keyboard_ramp == [0.0; 2]
+                && self.surface_owner == ChannelOwner::Keyboard
+            {
+                self.surface_owner = ChannelOwner::None;
             }
         }
     }
 
-    /// Retires surface controls while preserving physical gamepad acquisition and protective stops.
+    /// Retires keyboard and touch controls while preserving gamepad channel ownership.
     pub(crate) fn retire_surface(&mut self) {
         self.retire_touch();
         self.held_keys = 0;
         self.accepted_keys = 0;
         self.accepted_action_keys = 0;
         self.keyboard_ramp = [0.0; 2];
+        if self.surface_owner != ChannelOwner::Gamepad {
+            self.surface_owner = ChannelOwner::None;
+        }
+        if self.pilot_owner != ChannelOwner::Gamepad {
+            self.pilot_owner = ChannelOwner::None;
+        }
         if self.pilot_rearm_pending == Some(PilotRearmSource::Keyboard) {
             self.pilot_rearm_pending = None;
         }
@@ -550,56 +654,64 @@ impl FlightInputState {
         let mut turn_right = 0.0;
         let mut pilot_position = TailPilotPositionCommand::Hold;
         if self.active {
-            let selected = self.select_gamepad(gamepads);
-            let pitch = self.keyboard_axis(FlightControl::NoseUp, FlightControl::NoseDown);
-            let targets = [
-                if settings.invert_pitch { -pitch } else { pitch },
-                self.keyboard_axis(FlightControl::TurnRight, FlightControl::TurnLeft),
-            ];
-            let step = 1.0 / (settings.ramp_seconds * f64::from(PHYSICS_HZ));
-            for (ramp, target) in self.keyboard_ramp.iter_mut().zip(targets) {
-                *ramp += (target - *ramp).clamp(-step, step);
-            }
-            if self.accepted_keys != 0 || self.keyboard_ramp != [0.0; 2] {
-                self.rearm_gamepad();
+            let selected = self.select_gamepad(gamepads).copied();
+            // Surface channel.
+            if self.surface_owner == ChannelOwner::Keyboard {
+                let pitch = self.keyboard_axis(FlightControl::NoseUp, FlightControl::NoseDown);
+                let targets = [
+                    if settings.invert_pitch { -pitch } else { pitch },
+                    self.keyboard_axis(FlightControl::TurnRight, FlightControl::TurnLeft),
+                ];
+                let step = 1.0 / (settings.ramp_seconds * f64::from(PHYSICS_HZ));
+                for (ramp, target) in self.keyboard_ramp.iter_mut().zip(targets) {
+                    *ramp += (target - *ramp).clamp(-step, step);
+                }
                 nose_up = settings.demand(self.keyboard_ramp[0]);
                 turn_right = settings.demand(self.keyboard_ramp[1]);
-                let movement =
-                    self.keyboard_axis(FlightControl::PilotIncrease, FlightControl::PilotDecrease);
-                if movement != 0.0 {
-                    pilot_position = TailPilotPositionCommand::Set(pilot_target(
-                        movement * settings.pilot_target_rate_mps / f64::from(PHYSICS_HZ),
-                    )?);
+                if self.accepted_keys & SURFACE_KEY_MASK == 0 && self.keyboard_ramp == [0.0; 2] {
+                    self.surface_owner = ChannelOwner::None;
                 }
-            } else if self.touch.is_some() {
-                let candidate = selected.and_then(|sample| {
-                    let demand = self.gamepad_demand(sample, held)?;
-                    if sample
-                        .axes
-                        .into_iter()
-                        .flatten()
-                        .any(|axis| axis.abs() > GAMEPAD_DEAD_ZONE)
-                    {
-                        Some(demand)
-                    } else {
-                        // Neutral acknowledges the connection, not ownership of the changing touch target.
-                        self.gamepad = FlightGamepadAcquisition::WaitingPilot {
-                            identity: sample.identity,
-                            previous_target: normalized_axis(sample.axes[2]?),
-                        };
-                        None
-                    }
-                });
-                if let Some(demand) = candidate {
-                    self.retire_touch();
-                    (nose_up, turn_right, pilot_position) = demand;
-                } else if let Some(demand) = self.touch_demand(held) {
-                    (nose_up, turn_right, pilot_position) = demand;
+            } else if self.surface_owner == ChannelOwner::Touch {
+                // An armed gamepad takes the surface channel on deflection;
+                // the pilot channel keeps its owner either way.
+                let stolen = selected.and_then(|sample| self.gamepad_surface_steal(&sample));
+                if let Some(demand) = stolen {
+                    self.retire_touch_stick();
+                    self.surface_owner = ChannelOwner::Gamepad;
+                    (nose_up, turn_right) = demand;
+                } else if let Some(stick) = self.touch.and_then(|touch| touch.stick) {
+                    (nose_up, turn_right) = (stick[0], stick[1]);
                 }
             } else if let Some(sample) = selected
-                && let Some(demand) = self.gamepad_demand(sample, held)
+                && let Some(demand) = self.gamepad_surface_demand(&sample)
             {
-                (nose_up, turn_right, pilot_position) = demand;
+                (nose_up, turn_right) = demand;
+            }
+            // Pilot channel.
+            match self.pilot_owner {
+                ChannelOwner::Keyboard => {
+                    let movement = self
+                        .keyboard_axis(FlightControl::PilotIncrease, FlightControl::PilotDecrease);
+                    if movement != 0.0 {
+                        pilot_position = TailPilotPositionCommand::Set(pilot_target(
+                            movement * settings.pilot_target_rate_mps / f64::from(PHYSICS_HZ),
+                        )?);
+                    }
+                    if let Some(sample) = selected {
+                        self.track_gamepad_pilot_axis(&sample);
+                    }
+                }
+                ChannelOwner::Touch => {
+                    pilot_position = self.touch_pilot_demand(held);
+                    if let Some(sample) = selected {
+                        self.track_gamepad_pilot_axis(&sample);
+                    }
+                }
+                ChannelOwner::None | ChannelOwner::Gamepad => {
+                    if let Some(sample) = selected {
+                        pilot_position = self.gamepad_pilot_demand(&sample, held);
+                    }
+                }
             }
         }
         let target = |value: f64, bounds: [f64; 2]| {
@@ -628,10 +740,11 @@ impl FlightInputState {
         ))
     }
 
-    /// A protective stop retires gamepad pickup until the existing neutral/crossing admission.
+    /// A protective stop retires gamepad pilot pickup until neutral/crossing admission.
+    /// Surface ownership is unaffected.
     pub(crate) fn observe_pilot_stop(&mut self, stopped: bool) {
         if stopped && !self.pilot_stop_observed {
-            self.rearm_gamepad();
+            self.rearm_gamepad_pilot();
             if let Some(touch) = &mut self.touch {
                 touch.pilot_picked_up = false;
                 touch.previous_pilot = touch.pilot;
@@ -645,7 +758,7 @@ impl FlightInputState {
     pub(crate) fn confirm_tick(&mut self, input: TailFlightTickInput, stopped: bool) {
         if input.pilot_motion_admission() == TailPilotMotionAdmission::Rearmed {
             if stopped && self.pilot_rearm_pending == Some(PilotRearmSource::Gamepad) {
-                self.rearm_gamepad();
+                self.rearm_gamepad_pilot();
                 self.pilot_stop_observed = true;
             }
             self.pilot_rearm_pending = None;
@@ -660,21 +773,52 @@ impl FlightInputState {
             - f64::from(self.accepted_keys & negative.mask() != 0)
     }
 
-    fn rearm_gamepad(&mut self) {
+    fn rearm_gamepad_surface(&mut self) {
+        if self.gamepad_identity.is_some() {
+            self.gamepad_surface = GamepadSurfaceAcquisition::WaitingNeutral;
+        }
+        if self.surface_owner == ChannelOwner::Gamepad {
+            self.surface_owner = ChannelOwner::None;
+        }
+    }
+
+    /// Pilot-channel conflict: another owner took the channel, so the body
+    /// axis must pick up the held target again after that owner releases.
+    fn conflict_gamepad_pilot(&mut self) {
         self.gamepad_pilot_direction = 0;
         if self.pilot_rearm_pending == Some(PilotRearmSource::Gamepad) {
             self.pilot_rearm_pending = None;
         }
-        if let Some(identity) = self.gamepad.identity() {
-            self.gamepad = FlightGamepadAcquisition::WaitingNeutral { identity };
+        if self.gamepad_identity.is_some() {
+            self.gamepad_pilot = GamepadPilotAcquisition::WaitingPickup { previous: None };
         }
+    }
+
+    /// Full pilot rearm after a protective stop or owner reset: neutral
+    /// confirmation precedes body-axis pickup.
+    fn rearm_gamepad_pilot(&mut self) {
+        self.gamepad_pilot_direction = 0;
+        if self.pilot_rearm_pending == Some(PilotRearmSource::Gamepad) {
+            self.pilot_rearm_pending = None;
+        }
+        if self.gamepad_identity.is_some() {
+            self.gamepad_pilot = GamepadPilotAcquisition::WaitingNeutral;
+        }
+        if self.pilot_owner == ChannelOwner::Gamepad {
+            self.pilot_owner = ChannelOwner::None;
+        }
+    }
+
+    fn rearm_gamepad(&mut self) {
+        self.rearm_gamepad_surface();
+        self.rearm_gamepad_pilot();
     }
 
     fn select_gamepad<'sample>(
         &mut self,
         gamepads: &'sample [FlightGamepadObservation],
     ) -> Option<&'sample FlightGamepadObservation> {
-        if let Some(identity) = self.gamepad.identity()
+        if let Some(identity) = self.gamepad_identity
             && let Some(current) = gamepads
                 .iter()
                 .find(|sample| sample.connected && sample.identity == identity)
@@ -685,70 +829,155 @@ impl FlightInputState {
         if self.pilot_rearm_pending == Some(PilotRearmSource::Gamepad) {
             self.pilot_rearm_pending = None;
         }
+        if self.surface_owner == ChannelOwner::Gamepad {
+            self.surface_owner = ChannelOwner::None;
+        }
+        if self.pilot_owner == ChannelOwner::Gamepad {
+            self.pilot_owner = ChannelOwner::None;
+        }
         let selected = gamepads.iter().find(|sample| sample.connected);
-        self.gamepad = selected.map_or(FlightGamepadAcquisition::Unselected, |sample| {
-            FlightGamepadAcquisition::WaitingNeutral {
-                identity: sample.identity,
-            }
-        });
+        self.gamepad_identity = selected.map(|sample| sample.identity);
+        if selected.is_some() {
+            self.gamepad_surface = GamepadSurfaceAcquisition::WaitingNeutral;
+            self.gamepad_pilot = GamepadPilotAcquisition::WaitingNeutral;
+        } else {
+            self.gamepad_surface = GamepadSurfaceAcquisition::Unselected;
+            self.gamepad_pilot = GamepadPilotAcquisition::Unselected;
+        }
         selected
     }
 
-    fn gamepad_demand(
+    fn gamepad_surface_axes(&mut self, sample: &FlightGamepadObservation) -> Option<[f64; 2]> {
+        let [Some(nose_up), Some(turn_right), _] = sample.axes else {
+            self.rearm_gamepad_surface();
+            return None;
+        };
+        if ![nose_up, turn_right].into_iter().all(f64::is_finite) {
+            self.rearm_gamepad_surface();
+            return None;
+        }
+        Some([nose_up, turn_right])
+    }
+
+    /// Surface demand while no keyboard/touch owner holds the channel.
+    fn gamepad_surface_demand(&mut self, sample: &FlightGamepadObservation) -> Option<(f64, f64)> {
+        let axes = self.gamepad_surface_axes(sample)?;
+        match self.gamepad_surface {
+            GamepadSurfaceAcquisition::Unselected => None,
+            GamepadSurfaceAcquisition::WaitingNeutral => {
+                if axes.iter().all(|axis| axis.abs() <= GAMEPAD_DEAD_ZONE) {
+                    self.gamepad_surface = GamepadSurfaceAcquisition::Active;
+                    self.surface_owner = ChannelOwner::Gamepad;
+                    Some((0.0, 0.0))
+                } else {
+                    None
+                }
+            }
+            GamepadSurfaceAcquisition::Active => {
+                self.surface_owner = ChannelOwner::Gamepad;
+                Some((normalized_axis(axes[0]), normalized_axis(axes[1])))
+            }
+        }
+    }
+
+    /// Armed-gamepad deflection that takes the surface channel from touch.
+    fn gamepad_surface_steal(&mut self, sample: &FlightGamepadObservation) -> Option<(f64, f64)> {
+        let axes = self.gamepad_surface_axes(sample)?;
+        match self.gamepad_surface {
+            GamepadSurfaceAcquisition::WaitingNeutral => {
+                if axes.iter().all(|axis| axis.abs() <= GAMEPAD_DEAD_ZONE) {
+                    self.gamepad_surface = GamepadSurfaceAcquisition::Active;
+                }
+                None
+            }
+            GamepadSurfaceAcquisition::Active => axes
+                .iter()
+                .any(|axis| axis.abs() > GAMEPAD_DEAD_ZONE)
+                .then(|| (normalized_axis(axes[0]), normalized_axis(axes[1]))),
+            GamepadSurfaceAcquisition::Unselected => None,
+        }
+    }
+
+    /// Records the body axis while keyboard/touch owns the pilot channel, so
+    /// pickup after release is judged from movement after the conflict.
+    fn track_gamepad_pilot_axis(&mut self, sample: &FlightGamepadObservation) {
+        if self.pilot_stop_observed {
+            // A protective stop keeps the neutral-confirmation requirement;
+            // tracking must not downgrade it to pickup alone.
+            if self.gamepad_identity.is_some() {
+                self.gamepad_pilot = GamepadPilotAcquisition::WaitingNeutral;
+            }
+            return;
+        }
+        match sample.axes[2] {
+            Some(axis) if axis.is_finite() => {
+                if self.gamepad_identity.is_some() {
+                    self.gamepad_pilot = GamepadPilotAcquisition::WaitingPickup {
+                        previous: Some(normalized_axis(axis)),
+                    };
+                }
+            }
+            _ => {
+                if self.gamepad_identity.is_some() {
+                    self.gamepad_pilot = GamepadPilotAcquisition::WaitingNeutral;
+                }
+            }
+        }
+    }
+
+    /// Pilot demand while no keyboard/touch owner holds the channel.
+    fn gamepad_pilot_demand(
         &mut self,
         sample: &FlightGamepadObservation,
         held_target: f64,
-    ) -> Option<(f64, f64, TailPilotPositionCommand)> {
-        let [Some(nose_up), Some(turn_right), Some(position)] = sample.axes else {
-            self.rearm_gamepad();
-            return None;
+    ) -> TailPilotPositionCommand {
+        let Some(axis) = sample.axes[2].filter(|axis| axis.is_finite()) else {
+            self.rearm_gamepad_pilot();
+            return TailPilotPositionCommand::Hold;
         };
-        let axes = [nose_up, turn_right, position];
-        if !axes.iter().all(|value| value.is_finite()) {
-            self.rearm_gamepad();
-            return None;
-        }
-        if matches!(
-            self.gamepad,
-            FlightGamepadAcquisition::WaitingNeutral { .. }
-        ) && !axes.iter().all(|value| value.abs() <= GAMEPAD_DEAD_ZONE)
-        {
-            return None;
-        }
-        let [nose_up, turn_right, position] = axes.map(normalized_axis);
-        if matches!(self.gamepad, FlightGamepadAcquisition::Active { .. }) {
-            let direction = pilot_direction(position);
-            if direction != 0 && direction != self.gamepad_pilot_direction {
-                self.pilot_rearm_pending = Some(PilotRearmSource::Gamepad);
+        let position = normalized_axis(axis);
+        match self.gamepad_pilot {
+            GamepadPilotAcquisition::Unselected => TailPilotPositionCommand::Hold,
+            GamepadPilotAcquisition::WaitingNeutral => {
+                if axis.abs() <= GAMEPAD_DEAD_ZONE {
+                    if position == held_target {
+                        self.gamepad_pilot = GamepadPilotAcquisition::Active;
+                        self.pilot_owner = ChannelOwner::Gamepad;
+                    } else {
+                        self.gamepad_pilot = GamepadPilotAcquisition::WaitingPickup {
+                            previous: Some(position),
+                        };
+                    }
+                }
+                TailPilotPositionCommand::Hold
             }
-            self.gamepad_pilot_direction = direction;
-            return Some((
-                nose_up,
-                turn_right,
+            GamepadPilotAcquisition::WaitingPickup { previous } => {
+                let picked_up = previous.is_some_and(|previous| {
+                    (previous <= held_target && held_target <= position)
+                        || (position <= held_target && held_target <= previous)
+                });
+                if picked_up {
+                    self.gamepad_pilot = GamepadPilotAcquisition::Active;
+                    self.pilot_owner = ChannelOwner::Gamepad;
+                } else {
+                    self.gamepad_pilot = GamepadPilotAcquisition::WaitingPickup {
+                        previous: Some(position),
+                    };
+                }
+                TailPilotPositionCommand::Hold
+            }
+            GamepadPilotAcquisition::Active => {
+                self.pilot_owner = ChannelOwner::Gamepad;
+                let direction = pilot_direction(position);
+                if direction != 0 && direction != self.gamepad_pilot_direction {
+                    self.pilot_rearm_pending = Some(PilotRearmSource::Gamepad);
+                }
+                self.gamepad_pilot_direction = direction;
                 TailPilotPositionCommand::Set(
                     TailPilotPositionIntent::try_new(position).expect("normalized finite axis"),
-                ),
-            ));
+                )
+            }
         }
-        let previous = match self.gamepad {
-            FlightGamepadAcquisition::WaitingPilot {
-                previous_target, ..
-            } => previous_target,
-            _ => position,
-        };
-        let picked_up = (previous <= held_target && held_target <= position)
-            || (position <= held_target && held_target <= previous);
-        self.gamepad = if picked_up {
-            FlightGamepadAcquisition::Active {
-                identity: sample.identity,
-            }
-        } else {
-            FlightGamepadAcquisition::WaitingPilot {
-                identity: sample.identity,
-                previous_target: position,
-            }
-        };
-        Some((nose_up, turn_right, TailPilotPositionCommand::Hold))
     }
 }
 

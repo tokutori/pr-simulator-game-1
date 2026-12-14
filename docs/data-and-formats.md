@@ -366,7 +366,7 @@ keyは次の条件をSHA-256へ入力する。
 
 - 明示identity、機体・controllerのIDと原文SHA-256、catalog・aircraft・scenario・environment・physics・scoreのversion。
 - seed、tick上限、Hz、有効なHUD表示条件、Assistance、Weather。
-- 記録headerに封印された実ControlModeとShared authority、course。
+- 記録headerに封印された実ControlMode（Assistを含む）とShared authority、course。AssistのAssistance・ControlModeには新しいhash符号を使い、既存符号は変えないため、保存済み記録のkeyは変わらない。比較方式の版上げは行わない。
 - 初期datum位置・速度、quaternion、角速度、wind、尾翼取付角、pilot位置・速度、および記録された初期曲げ係数。
 
 - finite f64は負zeroをpositive zeroへ正規化してbig-endian IEEE-754で符号化する。

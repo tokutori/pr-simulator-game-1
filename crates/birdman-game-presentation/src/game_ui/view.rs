@@ -913,9 +913,10 @@ fn setup(menu: &mut Menu, context: &GameUiContext<'_>) {
         }
     }
     for assistance in [
-        AssistanceLevel::Strong,
-        AssistanceLevel::Assisted,
         AssistanceLevel::Manual,
+        AssistanceLevel::Assist,
+        AssistanceLevel::Assisted,
+        AssistanceLevel::Strong,
     ] {
         let (base, code, description) = catalog::assistance(assistance);
         let label = if assistance == AssistanceLevel::Assisted {
@@ -1586,9 +1587,13 @@ fn assistance_description(context: &GameUiContext<'_>) -> String {
         || label.to_owned(),
         |authority| format!("{label}（FBW {:.0}%）", authority * 100.0),
     );
-    if context.archived_identity.is_none() {
-        description.push_str("・迎角保護: 有効");
-    }
+    description.push_str(match context.angle_of_attack_protection {
+        birdman_game_app::application::AngleOfAttackProtection::BuiltIn => "・迎角保護: 有効",
+        birdman_game_app::application::AngleOfAttackProtection::External => {
+            "・迎角保護: なし（外部制御）"
+        }
+        birdman_game_app::application::AngleOfAttackProtection::Unknown => "・迎角保護: 不明",
+    });
     description
 }
 

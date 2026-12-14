@@ -30,6 +30,20 @@ pub enum BackendReadiness {
     Failed(BriefingFailure),
 }
 
+/// Whether the built-in angle-of-attack guard applies to the displayed flight.
+///
+/// The guard is part of the built-in control path only. An external program
+/// returns final tail requests, and the host applies no guard over them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AngleOfAttackProtection {
+    /// Built-in execution; the angle-of-attack guard applies.
+    BuiltIn,
+    /// External execution; no built-in angle-of-attack guard applies.
+    External,
+    /// Recorded execution is unknown, so guard applicability is unknown.
+    Unknown,
+}
+
 /// External availability causes; user-requested Manual pause is a command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExternalPauseReason {
@@ -351,6 +365,37 @@ impl ApplicationSession {
                 )
                 .ok()
             }),
+        }
+    }
+
+    /// Returns guard applicability for the selected, sealed or recorded execution.
+    pub fn display_angle_of_attack_protection(&self) -> AngleOfAttackProtection {
+        use birdman_game_core::ControllerExecution;
+        let from_execution = |execution: Option<ControllerExecution>| match execution {
+            Some(ControllerExecution::BuiltIn { .. }) => AngleOfAttackProtection::BuiltIn,
+            Some(ControllerExecution::External { .. }) => AngleOfAttackProtection::External,
+            None => AngleOfAttackProtection::Unknown,
+        };
+        match self.session.snapshot().phase() {
+            SessionPhase::FlightRunning
+            | SessionPhase::FlightPaused { .. }
+            | SessionPhase::Result
+            | SessionPhase::Replay
+            | SessionPhase::Attract => from_execution(
+                self.session
+                    .playback_record()
+                    .and_then(|record| record.header().execution),
+            ),
+            SessionPhase::BriefingPreparing
+            | SessionPhase::BriefingReady
+            | SessionPhase::BriefingFailed { .. }
+            | SessionPhase::Countdown { .. } => {
+                from_execution(self.prepared.as_ref().map(|prepared| prepared.execution))
+            }
+            _ if self.controller_execution.selected.is_builtin() => {
+                AngleOfAttackProtection::BuiltIn
+            }
+            _ => AngleOfAttackProtection::External,
         }
     }
 

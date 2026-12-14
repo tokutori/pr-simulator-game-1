@@ -41,6 +41,7 @@ pub const DEFAULT_WEATHER: WeatherClass = WeatherClass::Typical;
 pub fn default_difficulty(control_mode: ControlMode) -> DifficultySettings {
     let assistance = match control_mode {
         ControlMode::Manual => AssistanceLevel::Manual,
+        ControlMode::Assist => AssistanceLevel::Assist,
         ControlMode::Shared(_) => AssistanceLevel::Assisted,
         ControlMode::Automatic => AssistanceLevel::Strong,
     };

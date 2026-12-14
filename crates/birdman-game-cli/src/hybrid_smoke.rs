@@ -19,6 +19,7 @@ const SEQUENCE_TICKS: u64 = 8;
 pub(super) fn run_verification(requested_mode: &str) -> Result<(), String> {
     let modes = [
         ("manual", ControlMode::Manual),
+        ("assist", ControlMode::Assist),
         (
             "shared",
             ControlMode::Shared(FbwAuthority::try_new(0.5).map_err(super::display_error)?),

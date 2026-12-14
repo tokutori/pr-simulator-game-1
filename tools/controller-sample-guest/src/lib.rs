@@ -84,6 +84,7 @@ impl Session {
             0 => ControlMode::Manual,
             1 => ControlMode::Shared(FbwAuthority::try_new(v[59]).map_err(|_| ())?),
             2 => ControlMode::Automatic,
+            3 => ControlMode::Assist,
             _ => return Err(()),
         };
         let limits = [

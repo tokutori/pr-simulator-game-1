@@ -127,8 +127,11 @@ pub fn advance_tail_control(
     {
         return Err(TailControlError::NonFinite);
     }
-    let authority = match profile.resolve_mode(mode) {
-        ControlMode::Manual => 0.0,
+    let resolved_mode = profile.resolve_mode(mode);
+    // Assist adds damping to the pilot command instead of blending the PID
+    // cascade, so the cascade integral stays frozen as in Manual.
+    let authority = match resolved_mode {
+        ControlMode::Manual | ControlMode::Assist => 0.0,
         ControlMode::Shared(authority) => authority.value(),
         ControlMode::Automatic => 1.0,
     };
@@ -323,25 +326,45 @@ pub fn advance_tail_control(
     let yaw = evaluate(yaw_pid, 4, bounded_r - observed_r, observed_r, false, -1.0)?;
     candidate.stages[3] = Some(pitch);
     candidate.stages[4] = Some(yaw);
-    let feedback = TailIncidence::try_new(
-        (-pitch.output).clamp(bounds[0][0], bounds[0][1]),
-        (-yaw.output).clamp(bounds[1][0], bounds[1][1]),
-    )
-    .map_err(TailControlError::Incidence)?;
-    let blend = |manual, feedback| {
-        if authority == 0.0 {
-            manual
-        } else if authority == 1.0 {
-            feedback
-        } else {
-            manual + authority * (feedback - manual)
+    let (feedback, mixed) = if resolved_mode == ControlMode::Assist {
+        // Elevator: pilot request plus pitch-rate damping, clamped to the
+        // existing controller incidence range. Rudder: pilot request alone.
+        // The recorded feedback component is the damping term alone.
+        let damping = crate::ASSIST_PITCH_DAMPING_SECONDS * observed_q;
+        if !damping.is_finite() {
+            return Err(TailControlError::NonFinite);
         }
+        (
+            TailIncidence::try_new(damping.clamp(bounds[0][0], bounds[0][1]), 0.0)
+                .map_err(TailControlError::Incidence)?,
+            TailIncidence::try_new(
+                (manual.elevator_rad() + damping).clamp(bounds[0][0], bounds[0][1]),
+                manual.rudder_rad(),
+            )
+            .map_err(TailControlError::Incidence)?,
+        )
+    } else {
+        let feedback = TailIncidence::try_new(
+            (-pitch.output).clamp(bounds[0][0], bounds[0][1]),
+            (-yaw.output).clamp(bounds[1][0], bounds[1][1]),
+        )
+        .map_err(TailControlError::Incidence)?;
+        let blend = |manual, feedback| {
+            if authority == 0.0 {
+                manual
+            } else if authority == 1.0 {
+                feedback
+            } else {
+                manual + authority * (feedback - manual)
+            }
+        };
+        let mixed = TailIncidence::try_new(
+            blend(manual.elevator_rad(), feedback.elevator_rad()),
+            blend(manual.rudder_rad(), feedback.rudder_rad()),
+        )
+        .map_err(TailControlError::Incidence)?;
+        (feedback, mixed)
     };
-    let mixed = TailIncidence::try_new(
-        blend(manual.elevator_rad(), feedback.elevator_rad()),
-        blend(manual.rudder_rad(), feedback.rudder_rad()),
-    )
-    .map_err(TailControlError::Incidence)?;
     let guarded = if let Some((guard, alpha)) = profile
         .angle_of_attack_guard()
         .zip(observation.datum_alpha_rad)

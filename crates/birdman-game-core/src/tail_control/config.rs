@@ -201,7 +201,7 @@ impl TailControlProfile {
     pub(crate) const fn resolve_mode(self, mode: ControlMode) -> ControlMode {
         match mode {
             ControlMode::Shared(_) => ControlMode::Shared(self.shared_authority),
-            ControlMode::Manual | ControlMode::Automatic => mode,
+            ControlMode::Manual | ControlMode::Assist | ControlMode::Automatic => mode,
         }
     }
     /// Aircraft-derived resolved references.

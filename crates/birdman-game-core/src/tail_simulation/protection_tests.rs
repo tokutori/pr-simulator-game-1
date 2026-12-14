@@ -723,7 +723,7 @@ pub(super) fn trial<'provider, 'environment>(
         .resolve(
             aircraft,
             previous.pilot_position_target,
-            input.pilot_position,
+            input.pilot_position_command(),
         )
         .unwrap();
     TailTickTrial {
