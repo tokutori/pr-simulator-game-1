@@ -81,6 +81,7 @@ fn observation(q: f64, r: f64, euler_rad: Option<[f64; 3]>) -> TailControlObserv
         euler_rad,
         airspeed_mps: 10.0,
         datum_alpha_rad: None,
+        true_state: None,
     }
 }
 
@@ -761,6 +762,149 @@ fn guard_onset_fraction_moves_the_attenuation_onset() {
     assert_eq!(retained(0.5), -0.2);
     let expected_retained = (0.09_f64 - 0.03) / (0.09 - 0.25 * 0.09);
     assert!((retained(0.25) - (-0.2 * expected_retained)).abs() <= 1e-12);
+}
+
+fn autopilot_params() -> AnalyzerAutopilotParams {
+    AnalyzerAutopilotParams {
+        schedule: AnalyzerAutopilotSchedule {
+            target_speed_mps: 9.25,
+            cruise_offset_mps: 0.10,
+            headwind_gain: 0.45,
+            cruise_speed_cap_mps: 10.7,
+            commanded_speed_tau_seconds: 0.3,
+            flare_commanded_speed_tau_seconds: 0.08,
+        },
+        outer: AnalyzerAutopilotOuterLoop {
+            speed_pitch_gain_rad_per_mps: 0.025,
+            sink_pitch_gain_rad_per_mps: 0.16,
+            pitch_command_tau_seconds: 0.25,
+            pitch_command_bounds_rad: [-0.12, 0.16],
+            speed_floor_mps: 8.2,
+            speed_floor_gain_rad_per_mps: 0.06,
+        },
+        inner: AnalyzerAutopilotInnerLoop {
+            pitch_gain: 0.70,
+            pitch_rate_gain: 0.75,
+            exp_decay_lambda_per_second: 0.0,
+            exp_command_feedforward: 0.0,
+            pitch_command_rate_tau_seconds: 0.15,
+            command_slew_rad_per_second: 0.10,
+            elevator_limit_rad: 0.19,
+        },
+        trim: AnalyzerAutopilotTrim {
+            feedforward_rad_per_m: 0.55,
+            integral_rad_per_mps_second: 0.008,
+            integral_limit_rad: 0.04,
+            integral_altitude_margin_m: 1.0,
+            integral_speed_error_gate_mps: 1.5,
+        },
+        flare: AnalyzerAutopilotFlare {
+            speed_mps: 7.15,
+            sink_rate_gain_per_second: 0.35,
+            floor_altitude_m: 1.32,
+            start_altitude_m: 3.0,
+            contact_altitude_m: 1.32,
+            entry_band_m: 0.5,
+            reentry_hysteresis_m: 0.75,
+            representative_sink_tau_seconds: 0.4,
+            sink_command_max_mps: 0.35,
+        },
+        alpha_guard: AnalyzerAutopilotAlphaGuard {
+            threshold_rad: 0.115,
+            floor_gain: 6.0,
+        },
+    }
+}
+
+fn autopilot_profile() -> TailControlProfile {
+    let speeds = [7.2, 7.6, 8.0, 8.6, 9.25, 10.0, 10.6, 11.2];
+    let trim_table =
+        AnalyzerAutopilotTrimTable::try_new(&speeds.map(|speed_mps| AnalyzerAutopilotTrimPoint {
+            speed_mps,
+            pilot_position_m: 0.0,
+            pitch_rad: 0.10,
+        }))
+        .unwrap();
+    TailControlProfile::try_new(
+        PitchController::AnalyzerAutopilot {
+            autopilot: autopilot_params(),
+        },
+        YawController::AnalyzerHeadingHold {
+            heading_hold: AnalyzerHeadingHoldParams {
+                heading_gain: 0.6,
+                yaw_rate_gain: 0.4,
+                rudder_limit_rad: 0.06,
+            },
+        },
+        [[-0.19, 0.19], [-0.06, 0.06]],
+        [[-0.2, 0.2]; 2],
+        1.0,
+        ControllerReference::try_new(0.10, 9.35)
+            .unwrap()
+            .with_autopilot_trim_table(trim_table),
+    )
+    .unwrap()
+}
+
+#[test]
+fn analyzer_heading_hold_keeps_the_sealed_launch_heading_at_315_degrees() {
+    let launch_heading = -core::f64::consts::FRAC_PI_4;
+    let memory = TailControllerState::try_new(Some(launch_heading)).unwrap();
+    let mut observed = observation(0.0, 0.0, Some([0.0, 0.10, launch_heading + 0.05]));
+    observed.true_state = Some(TrueStateTailObservation {
+        altitude_m: 8.0,
+        sink_rate_mps: 0.25,
+        pilot_position_m: 0.0,
+        heading_rad: Some(launch_heading + 0.05),
+        headwind_mps: 0.0,
+    });
+    // Full right-turn pilot input does not move the sealed target.
+    let update = evaluated(
+        memory,
+        autopilot_profile(),
+        ControlMode::Automatic,
+        TailPilotIntent::try_new(0.0, 1.0).unwrap(),
+        TailRateTarget::try_new(0.0, 0.0).unwrap(),
+        observed,
+    );
+    let expected_rudder = -0.6 * (-0.05);
+    assert!(
+        (update.commands().fbw_incidence_target().rudder_rad() - expected_rudder).abs() < 1.0e-12,
+        "{:?}",
+        update.commands().fbw_incidence_target()
+    );
+    let admitted = update.admitted_state(0.01).unwrap();
+    assert_eq!(admitted.heading_target_rad(), Some(launch_heading));
+}
+
+#[test]
+fn analyzer_autopilot_requires_trim_table_and_true_state_observation() {
+    let without_table = TailControlProfile::try_new(
+        PitchController::AnalyzerAutopilot {
+            autopilot: autopilot_params(),
+        },
+        YawController::Rate {
+            rate: pid(0.2, 0.0, 0.0),
+        },
+        [[-0.19, 0.19], [-0.06, 0.06]],
+        [[-0.2, 0.2]; 2],
+        1.0,
+        ControllerReference::try_new(0.10, 9.35).unwrap(),
+    );
+    assert_eq!(without_table, Err(TailControlError::InvalidController));
+
+    let result = advance_tail_control(
+        TailIncidence::neutral(),
+        TailControllerState::initial(Some(0.0)),
+        autopilot_profile(),
+        ControlMode::Automatic,
+        TailPilotIntent::try_new(0.0, 0.0).unwrap(),
+        TailRateTarget::try_new(0.0, 0.0).unwrap(),
+        observation(0.0, 0.0, Some([0.0, 0.10, 0.0])),
+        0.01,
+        [TailActuatorLimits::try_new([-0.2, 0.2], 100.0).unwrap(); 2],
+    );
+    assert_eq!(result, Err(TailControlError::InvalidController));
 }
 
 #[test]

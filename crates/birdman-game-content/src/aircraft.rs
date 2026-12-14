@@ -1,10 +1,11 @@
 use alloc::vec::Vec;
 use birdman_game_core::{
-    AeroError, AircraftModel, BodyPoint, BodyVector, ElementOrientation, ElementReference,
-    HybridAnchor, HybridError, HybridModel, HybridProxy, HybridSection, HybridSurface,
-    HybridSurfaceGeometry, HybridSurfaceRole, MathError, PlanformSymmetry, StaticPolar,
-    StaticPolarHeightLevel, StaticPolarMetadata, StaticPolarRow, SteadyGlideError, SteadyGlideTrim,
-    TailAerodynamics, TailIncidence, WingBendingFactor,
+    AeroError, AircraftModel, BodyPoint, BodyVector, ElementOrientation, ElementReference, Gravity,
+    GroundEffect, HybridAnchor, HybridError, HybridModel, HybridProxy, HybridSection,
+    HybridSurface, HybridSurfaceGeometry, HybridSurfaceRole, MathError, PlanformSymmetry,
+    StaticPolar, StaticPolarHeightLevel, StaticPolarMetadata, StaticPolarRow,
+    SteadyGlideConditions, SteadyGlideError, SteadyGlideTrim, TailAerodynamics, TailIncidence,
+    WingBendingFactor,
 };
 use birdman_game_format::aircraft::{
     AircraftDocument, AircraftFormatError, AircraftSurfaceDocument,
@@ -337,6 +338,36 @@ impl AircraftDefinition {
                 .trim
                 .core_conditions()
                 .map_err(AircraftDefinitionError::Format)?,
+        )
+        .map_err(AircraftDefinitionError::Trim)
+    }
+
+    /// Solves the still-air trim at another commanded airspeed, keeping the
+    /// document's density and gravity and searching alpha over the given
+    /// interval. The analyzer autopilot resolves its trim table through
+    /// this entry; the solved pilot position is the
+    /// movable-centre-of-gravity trim position at that speed with neutral
+    /// tail incidence.
+    pub fn trim_at_speed(
+        &self,
+        airspeed_mps: f64,
+        alpha_bounds_rad: [f64; 2],
+    ) -> Result<SteadyGlideTrim, AircraftDefinitionError> {
+        let trim = &self.document.trim;
+        let conditions = SteadyGlideConditions::try_new(
+            airspeed_mps,
+            trim.air_density_kg_m3,
+            Gravity::try_new(trim.gravity_mps2)
+                .map_err(|_| AircraftDefinitionError::Trim(SteadyGlideError::InvalidConditions))?,
+            alpha_bounds_rad,
+            GroundEffect::FREE_AIR,
+        )
+        .map_err(AircraftDefinitionError::Trim)?;
+        let height_levels = self.height_levels()?;
+        SteadyGlideTrim::try_new(
+            self.aircraft,
+            self.polar_with_levels(&height_levels)?,
+            conditions,
         )
         .map_err(AircraftDefinitionError::Trim)
     }

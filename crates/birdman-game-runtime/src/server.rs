@@ -1365,6 +1365,16 @@ impl ApplicationServer {
                     ));
                 }
                 GameUiEffect::Platform {
+                    command: GameUiPlatformCommand::SelectBundledController { controller },
+                } => {
+                    let request_id = self.authority.allocate_request()?;
+                    requests.extend(self.authority.storage.select_bundled_controller(
+                        controller,
+                        request_id,
+                        &self.authority.application,
+                    ));
+                }
+                GameUiEffect::Platform {
                     command: GameUiPlatformCommand::DownloadRecordJson {},
                 } => {
                     if self.client_download_pending(id) {

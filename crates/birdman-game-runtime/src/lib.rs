@@ -1517,6 +1517,16 @@ impl LocalRuntime {
                     ));
                 }
                 GameUiEffect::Platform {
+                    command: GameUiPlatformCommand::SelectBundledController { controller },
+                } => {
+                    let request_id = self.endpoint.allocate_request()?;
+                    requests.extend(self.authority.storage.select_bundled_controller(
+                        controller,
+                        request_id,
+                        &self.authority.application,
+                    ));
+                }
+                GameUiEffect::Platform {
                     command: GameUiPlatformCommand::SetPresentation { .. },
                 } => unreachable!("local presentation effect was consumed by endpoint"),
                 GameUiEffect::Platform {

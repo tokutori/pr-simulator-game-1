@@ -49,11 +49,11 @@ clampは既存のcontroller使用角範囲へ適用する。記録のfeedback成
 ## controller JSONとPID
 
 - 所有: controller JSONはID、合法テンプレート、各PID、入力目標範囲、尾翼の使用角範囲、body rate範囲、混合比、迎角保護を定義する。機械stopと軸別physical slewは機体JSONが所有する。
-- pitch: Rate、AttitudeRate、AirspeedAttitudeRateを選ぶ。yawはRate、HeadingRateを選び、省略した外側の段の目標は入力から供給する。
+- pitch: Rate、AttitudeRate、AirspeedAttitudeRate、AnalyzerAutopilotを選ぶ。yawはRate、HeadingRate、AnalyzerHeadingHoldを選び、省略した外側の段の目標は入力から供給する。
 - 各PID: Kp・Ki・Kd、積分寄与の上下限、出力上下限、微分フィルタ時定数を持つ。Iと出力の区間は0を含み、[0,0]で無効化できる。
 - 符号: 速度誤差は観測速度−目標速度、姿勢・heading・rateの誤差は目標−観測とする。正のq/r要求を負の尾翼incidenceへ変換する。
 - 運動学: Euler角速度とbody q/rを正規321変換で接続する。heading誤差と観測差分は同じ最短角差を使う。正規姿勢分解の特異点では外側観測を未取得とし、body rateの減衰制御を使う。
-- 同梱設定: 二軸Rate-P、Kp 0.2 s、Ki/Kd 0、使用角とrate範囲±0.2、A 0.5とする。同じ実効Aで従来のRate-P式と一致する。
+- 同梱設定: 既定は二軸Rate-P、Kp 0.2 s、Ki/Kd 0、使用角とrate範囲±0.2、A 0.5とする。同じ実効Aで従来のRate-P式と一致する。Setupでは既定（rate）、オートパイロット slew010、オートパイロット exp06-g0110を同梱制御器として選択できる。選択は読み込んだ制御設定JSONと同じ保存経路で原文を保存し、記録headerのcontroller ID・SHA-256とPersonal Bestの比較keyは選択した文書で分離する。既定（rate）の再選択は保存した制御設定を削除して同梱既定へ戻す。
 
 PIDの現在出力は、現在の誤差、採用済み積分寄与 $I_n$、観測の微分から計算する。
 
@@ -67,9 +67,21 @@ u_n=K_p e_n+I_n+K_d D_n
 - anti-windup: 各段の出力飽和と下流のclamp・混合・保護・physical slewが阻害する増減方向を各PIDへ戻す。阻害方向へのI更新を止め、飽和を解消する方向の更新を認可する。
 - 選択: 文書単独の検証と機体とのpair検査を分ける。文書単独で有効なら保存・選択でき、使用角が機体stop内にあることや実trimと目標範囲の整合を確認して準備・開始・Retryを認可する。
 
+### AnalyzerAutopilot
+
+AnalyzerAutopilotはAnalyzerのelevator-autopilot（slew010、exp06-g0110）を移植したカスケード制御である。制御器は水平・垂直尾翼だけを操作し、パイロット位置（重心）の目標を作らない。身体位置は利用者入力と保持目標で決まる。
+
+- 観測: 直前成功tickの真値観測`TrueStateTailObservation`を使う。合成重心高度・沈下率、現在のパイロット位置、真heading、発航方位へ射影した向かい風成分を含む。センサーノイズ・バイアス・遅延・推定器は置かない。
+- 指令速度: 巡航は目標速度+offsetとし、向かい風補正を上限速度で飽和させる。フレア帯ではease-outでフレア速度へ下げる。指令速度は帯外・帯内で異なる時定数で低域通過させる。向かい風は対地速度と対気速度の差である風速を、発航時に封印したheading方向へ射影して求める。琵琶湖の315°発航でも風向によらず正しい符号と飽和になる。
+- 外側ループ: 指令速度のtrim pitchを基準とし、速度誤差とフレア帯の沈下誤差からpitch指令を作る。フレア沈下指令は床高度への指数減衰とし、進入時に捕捉した代表沈下率で上限を定める。進入帯では沈下項を滑らかに接続し、再進入では捕捉を更新する。巡航帯の速度下限保護とpitch指令clamp・低域通過を適用する。
+- 内側ループ: slew010は姿勢・角速度フィードバック、exp06-g0110は指数減衰参照追従（λ=0.6 /s、指令速度feedforwardなし）とする。両者とも指令slew 0.10 rad/sと昇降舵clamp ±0.19 radを制御器内部に持つ。exp06-g0110の迎角ガード閾値は0.110 rad、slew010は0.115 radであり、閾値超過ではgain 6.0の昇降舵下限が働く。
+- トリム: 準備時に選択機体のtrim表を指令速度ごとに解き、trim pitchとtrimパイロット位置を封印する。trimが解けない低速側の行は除き、表の下端でclampする。alpha探索区間はcontroller JSONの`trim.alpha_bounds_rad`が定める。トリムfeedforwardは現在のパイロット位置を観測し、trim位置との差を昇降舵で補償する。固定重心を前提としない。巡航帯の低帯域トリム積分が定常trim誤差を吸収する。
+- 方位保持: AnalyzerHeadingHoldは発航時headingを封印した目標とし、方位誤差とyaw角速度から方向舵指令を作り±0.06 radでclampする。利用者の旋回入力で目標方位は移動しない。
+- 混合: 同梱オートパイロット文書の混合比Aは1.0とし、混合・自動では制御器指令をそのまま使う。手動では利用者指令を使う。文書の迎角soft保護は広い運用帯とし、オートパイロット内部の迎角ガードfloorが失速保護を担う。
+
 ## 外部controller
 
-- 入出力: Wasm・SITL・HITLは共有観測と設定を受け、水平・垂直尾翼の最終要求角を返す。hostは有限値を認可し、同じ物理stop/slewへ渡す。組込みのPID・mix・迎角/身体guardは外部出力へ重ねて適用しない。UIは外部制御時の迎角保護を「なし（外部制御）」と表示する。Initの要求mode符号はManual=0、Shared=1、Automatic=2、Assist=3とする。
+- 入出力: Wasm・SITL・HITLは共有観測と設定を受け、水平・垂直尾翼の最終要求角を返す。hostは有限値を認可し、同じ物理stop/slewへ渡す。組込みのPID・mix・迎角/身体guardは外部出力へ重ねて適用しない。UIは外部制御時の迎角保護を「なし（外部制御）」と表示する。Initの要求mode符号はManual=0、Shared=1、Automatic=2、Assist=3とする。ABI 1の初期設定はPIDテンプレートだけを運ぶため、AnalyzerAutopilot・AnalyzerHeadingHold文書と外部実行の組合せは準備時に明示的に拒否する。
 - 候補と履歴: Evaluateは未採用候補である。物理採用後のAcceptedに実時間と実hardwareを返し、協調sample guestが同じ区間だけ積分・D履歴をcommitする。0秒・取消ではguest履歴を保持する。任意の外部firmware内部をhostがrollbackする契約は置かない。
 - SITL: 応答待ちのtick予算を保持し、EvaluateとAcceptedは各要求の発行から5秒以内に応答を受理する。一時停止中も発行時の期限を保ち、期限超過をDeadlineMissedとして記録する。
 - 障害処理: Wasm/SITL faultは接続を有界に終了し、中立要求を共通hardwareへ渡して飛行を継続する。

@@ -1,3 +1,6 @@
+use super::autopilot::{
+    AnalyzerAutopilotInput, AnalyzerAutopilotMemory, evaluate_analyzer_autopilot,
+};
 use super::pid::{PidEvaluation, PidObstruction, angle_difference};
 use super::*;
 
@@ -8,6 +11,7 @@ pub struct TailControllerState {
     stages: [PidMemory; 5],
     heading_target_rad: Option<f64>,
     observation_seconds: f64,
+    autopilot: AnalyzerAutopilotMemory,
 }
 
 impl TailControllerState {
@@ -25,16 +29,43 @@ impl TailControllerState {
             stages: [PidMemory::ZERO; 5],
             heading_target_rad,
             observation_seconds: 0.0,
+            autopilot: AnalyzerAutopilotMemory::INITIAL,
         }
     }
     /// Accepted histories in airspeed, pitch, heading, body-q, body-r order.
     pub const fn stages(self) -> [PidMemory; 5] {
         self.stages
     }
-    /// Retained target heading, initialized from the launch attitude.
+    /// Retained target heading, initialized from the launch attitude. The
+    /// analyzer heading hold keeps this launch heading sealed; only the
+    /// heading-rate cascade integrates it from pilot turn input.
     pub const fn heading_target_rad(self) -> Option<f64> {
         self.heading_target_rad
     }
+    /// Accepted analyzer-autopilot memory.
+    pub const fn autopilot(self) -> AnalyzerAutopilotMemory {
+        self.autopilot
+    }
+}
+
+/// True-state observation at the preceding accepted flight boundary: the
+/// exact simulated values, with no sensor noise, bias, delay, update period
+/// or estimator between the flight state and the controller. Templates that
+/// consume it are therefore true-value controllers, not sensor controllers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrueStateTailObservation {
+    /// Composite-CG altitude above the still-water plane in metres.
+    pub altitude_m: f64,
+    /// Composite-CG sink rate in m/s, positive downward.
+    pub sink_rate_mps: f64,
+    /// Current pilot position relative to the datum in metres. The movable
+    /// centre of gravity is observed, never assumed fixed.
+    pub pilot_position_m: f64,
+    /// True heading in radians; absent at the canonical Euler singularity.
+    pub heading_rad: Option<f64>,
+    /// Headwind component in m/s opposing the sealed launch heading,
+    /// derived from ground-minus-air velocity projected onto that heading.
+    pub headwind_mps: f64,
 }
 
 /// Physical observations at the preceding accepted flight boundary.
@@ -48,6 +79,10 @@ pub struct TailControlObservation {
     pub airspeed_mps: f64,
     /// Datum angle of attack, absent for unresolved forward/down flow.
     pub datum_alpha_rad: Option<f64>,
+    /// True-state observation for templates that consume altitude, sink,
+    /// pilot position, heading and headwind; absent when the producer did
+    /// not derive it for the selected template.
+    pub true_state: Option<TrueStateTailObservation>,
 }
 
 /// One command evaluation awaiting successful physical interval admission.
@@ -60,6 +95,7 @@ pub(super) struct ControllerCandidate {
     obstruction: [PidObstruction; 5],
     heading_start: Option<f64>,
     heading_rate: f64,
+    autopilot: Option<AnalyzerAutopilotMemory>,
 }
 
 impl ControllerCandidate {
@@ -93,6 +129,7 @@ impl ControllerCandidate {
             stages,
             heading_target_rad,
             observation_seconds: seconds,
+            autopilot: self.autopilot.unwrap_or(self.previous.autopilot),
         })
     }
 }
@@ -124,6 +161,19 @@ pub fn advance_tail_control(
         || observation
             .datum_alpha_rad
             .is_some_and(|alpha| !alpha.is_finite())
+        || observation.true_state.is_some_and(|true_state| {
+            ![
+                true_state.altitude_m,
+                true_state.sink_rate_mps,
+                true_state.pilot_position_m,
+                true_state.headwind_mps,
+            ]
+            .into_iter()
+            .all(f64::is_finite)
+                || true_state
+                    .heading_rad
+                    .is_some_and(|heading| !heading.is_finite())
+        })
     {
         return Err(TailControlError::NonFinite);
     }
@@ -158,6 +208,7 @@ pub fn advance_tail_control(
         obstruction: [PidObstruction::NONE; 5],
         heading_start: memory.heading_target_rad,
         heading_rate: 0.0,
+        autopilot: None,
     };
     let evaluate = |config, index, error, measurement, periodic, sign| {
         PidEvaluation::evaluate(
@@ -173,10 +224,48 @@ pub fn advance_tail_control(
     let mut desired_q = 0.0;
     let mut desired_r = 0.0;
     let mut pitch_rate = None;
+    let mut elevator_feedback_rad = None;
     let pitch_pid = match profile.pitch() {
+        PitchController::AnalyzerAutopilot { autopilot } => {
+            let true_state = observation
+                .true_state
+                .ok_or(TailControlError::InvalidController)?;
+            let trim_table = profile
+                .reference()
+                .autopilot_trim_table()
+                .ok_or(TailControlError::InvalidController)?;
+            match observation.euler_rad {
+                Some([_, pitch, _]) => {
+                    let (elevator, next_memory) = evaluate_analyzer_autopilot(
+                        autopilot,
+                        trim_table,
+                        memory.autopilot,
+                        AnalyzerAutopilotInput {
+                            pitch_rad: pitch,
+                            pitch_rate_rad_per_second: observed_q,
+                            airspeed_mps: observation.airspeed_mps,
+                            altitude_m: true_state.altitude_m,
+                            sink_mps: true_state.sink_rate_mps,
+                            pilot_position_m: true_state.pilot_position_m,
+                            headwind_mps: true_state.headwind_mps,
+                            alpha_rad: observation.datum_alpha_rad,
+                        },
+                        timestep_seconds,
+                    );
+                    elevator_feedback_rad = Some(elevator);
+                    candidate.autopilot = Some(next_memory);
+                }
+                // At the Euler singularity pitch is unresolved; hold the
+                // previous slew-limited command and keep autopilot memory.
+                None => {
+                    elevator_feedback_rad = Some(memory.autopilot.previous_elevator_rad());
+                }
+            }
+            None
+        }
         PitchController::Rate { rate } => {
             desired_q = target.pitch_rad_per_second();
-            rate
+            Some(rate)
         }
         PitchController::AttitudeRate {
             attitude,
@@ -192,7 +281,7 @@ pub fn advance_tail_control(
             } else {
                 candidate.unobserved[1] = true;
             }
-            rate
+            Some(rate)
         }
         PitchController::AirspeedAttitudeRate {
             airspeed,
@@ -236,14 +325,34 @@ pub fn advance_tail_control(
                 candidate.unobserved[0] = true;
                 candidate.unobserved[1] = true;
             }
-            rate
+            Some(rate)
         }
     };
     let mut heading_rate = None;
+    let mut rudder_feedback_rad = None;
     let yaw_pid = match profile.yaw() {
+        YawController::AnalyzerHeadingHold { heading_hold } => {
+            // The target is the heading sealed at launch; pilot turn input
+            // does not move it under this template.
+            let heading_error = match (memory.heading_target_rad, observation.euler_rad) {
+                (Some(target_heading), Some([_, _, heading])) => {
+                    angle_difference(target_heading, heading)
+                }
+                _ => 0.0,
+            };
+            rudder_feedback_rad = Some(
+                (-heading_hold.heading_gain * heading_error
+                    + heading_hold.yaw_rate_gain * observed_r)
+                    .clamp(
+                        -heading_hold.rudder_limit_rad,
+                        heading_hold.rudder_limit_rad,
+                    ),
+            );
+            None
+        }
         YawController::Rate { rate } => {
             desired_r = target.yaw_rad_per_second();
-            rate
+            Some(rate)
         }
         YawController::HeadingRate {
             heading: heading_pid,
@@ -268,7 +377,7 @@ pub fn advance_tail_control(
             } else {
                 candidate.unobserved[2] = true;
             }
-            rate
+            Some(rate)
         }
     };
     // Each axis states one equation in the unknown body rates (q, r):
@@ -315,17 +424,30 @@ pub fn advance_tail_control(
     }
     let bounded_q = desired_q.clamp(rate_bounds[0][0], rate_bounds[0][1]);
     let bounded_r = desired_r.clamp(rate_bounds[1][0], rate_bounds[1][1]);
-    let pitch = evaluate(
-        pitch_pid,
-        3,
-        bounded_q - observed_q,
-        observed_q,
-        false,
-        -1.0,
-    )?;
-    let yaw = evaluate(yaw_pid, 4, bounded_r - observed_r, observed_r, false, -1.0)?;
-    candidate.stages[3] = Some(pitch);
-    candidate.stages[4] = Some(yaw);
+    let pitch = match pitch_pid {
+        Some(config) => Some(evaluate(
+            config,
+            3,
+            bounded_q - observed_q,
+            observed_q,
+            false,
+            -1.0,
+        )?),
+        None => None,
+    };
+    let yaw = match yaw_pid {
+        Some(config) => Some(evaluate(
+            config,
+            4,
+            bounded_r - observed_r,
+            observed_r,
+            false,
+            -1.0,
+        )?),
+        None => None,
+    };
+    candidate.stages[3] = pitch;
+    candidate.stages[4] = yaw;
     let (feedback, mixed) = if resolved_mode == ControlMode::Assist {
         // Elevator: pilot request plus pitch-rate damping, clamped to the
         // existing controller incidence range. Rudder: pilot request alone.
@@ -345,8 +467,12 @@ pub fn advance_tail_control(
         )
     } else {
         let feedback = TailIncidence::try_new(
-            (-pitch.output).clamp(bounds[0][0], bounds[0][1]),
-            (-yaw.output).clamp(bounds[1][0], bounds[1][1]),
+            elevator_feedback_rad
+                .unwrap_or_else(|| -pitch.expect("pitch PID or autopilot").output)
+                .clamp(bounds[0][0], bounds[0][1]),
+            rudder_feedback_rad
+                .unwrap_or_else(|| -yaw.expect("yaw PID or heading hold").output)
+                .clamp(bounds[1][0], bounds[1][1]),
         )
         .map_err(TailControlError::Incidence)?;
         let blend = |manual, feedback| {
@@ -391,25 +517,29 @@ pub fn advance_tail_control(
     // demand the bounds truncate, so they join the obstruction only
     // after the inner stages.
     let downstream_obstruction = [
-        pitch
-            .obstruction()
-            .union(PidObstruction::difference(
-                pitch.output,
-                -feedback.elevator_rad(),
-            ))
-            .union(PidObstruction::difference(
-                -mixed.elevator_rad(),
-                -incidence.elevator_rad(),
-            )),
-        yaw.obstruction()
-            .union(PidObstruction::difference(
-                yaw.output,
-                -feedback.rudder_rad(),
-            ))
-            .union(PidObstruction::difference(
-                -mixed.rudder_rad(),
-                -incidence.rudder_rad(),
-            )),
+        pitch.map_or(PidObstruction::NONE, |pitch| {
+            pitch
+                .obstruction()
+                .union(PidObstruction::difference(
+                    pitch.output,
+                    -feedback.elevator_rad(),
+                ))
+                .union(PidObstruction::difference(
+                    -mixed.elevator_rad(),
+                    -incidence.elevator_rad(),
+                ))
+        }),
+        yaw.map_or(PidObstruction::NONE, |yaw| {
+            yaw.obstruction()
+                .union(PidObstruction::difference(
+                    yaw.output,
+                    -feedback.rudder_rad(),
+                ))
+                .union(PidObstruction::difference(
+                    -mixed.rudder_rad(),
+                    -incidence.rudder_rad(),
+                ))
+        }),
     ];
     candidate.obstruction[3] = downstream_obstruction[0];
     candidate.obstruction[4] = downstream_obstruction[1];

@@ -1,3 +1,6 @@
+use super::autopilot::{
+    AnalyzerAutopilotParams, AnalyzerAutopilotTrimTable, AnalyzerHeadingHoldParams,
+};
 use super::{PidConfig, TailAngleOfAttackGuard, TailControlError};
 use crate::{ControlMode, FbwAuthority};
 
@@ -18,6 +21,14 @@ pub enum PitchController {
         rate: PidConfig,
         /// Pilot pitch offset from aircraft trim, in radians.
         pitch_offset_bounds_rad: [f64; 2],
+    },
+    /// Analyzer cascade autopilot: commanded-speed schedule and flare sink
+    /// command to a low-passed pitch command, then attitude/rate feedback
+    /// with trim feedforward from the observed pilot position. The law
+    /// demands elevator incidence only and never a pilot position.
+    AnalyzerAutopilot {
+        /// Document-owned cascade parameters.
+        autopilot: AnalyzerAutopilotParams,
     },
     /// Airspeed to trim-relative pitch, pitch attitude, then body-rate tracking.
     AirspeedAttitudeRate {
@@ -43,6 +54,13 @@ pub enum YawController {
         /// Body-rate PID; output is positive body-rotation demand.
         rate: PidConfig,
     },
+    /// Analyzer rudder heading hold against the sealed launch heading:
+    /// proportional heading error plus yaw-rate damping, clamped directly
+    /// to a rudder incidence demand.
+    AnalyzerHeadingHold {
+        /// Document-owned heading-hold parameters.
+        heading_hold: AnalyzerHeadingHoldParams,
+    },
     /// Heading attitude followed by body-rate tracking.
     HeadingRate {
         /// Heading PID producing Euler heading-rate demand.
@@ -60,6 +78,7 @@ pub enum YawController {
 pub struct ControllerReference {
     trim_pitch_rad: f64,
     trim_airspeed_mps: f64,
+    autopilot_trim_table: Option<AnalyzerAutopilotTrimTable>,
 }
 
 impl ControllerReference {
@@ -77,6 +96,7 @@ impl ControllerReference {
         Ok(Self {
             trim_pitch_rad,
             trim_airspeed_mps,
+            autopilot_trim_table: None,
         })
     }
     /// Launch-trim pitch in radians.
@@ -86,6 +106,19 @@ impl ControllerReference {
     /// Launch-trim airspeed in metres per second.
     pub const fn trim_airspeed_mps(self) -> f64 {
         self.trim_airspeed_mps
+    }
+    /// Adds the aircraft-derived trim table the analyzer autopilot resolves
+    /// its trim pitch and trim pilot position from.
+    pub const fn with_autopilot_trim_table(
+        mut self,
+        trim_table: AnalyzerAutopilotTrimTable,
+    ) -> Self {
+        self.autopilot_trim_table = Some(trim_table);
+        self
+    }
+    /// Aircraft-derived analyzer-autopilot trim table, when resolved.
+    pub const fn autopilot_trim_table(self) -> Option<AnalyzerAutopilotTrimTable> {
+        self.autopilot_trim_table
     }
 }
 
@@ -131,8 +164,17 @@ impl TailControlProfile {
         {
             return Err(TailControlError::InvalidController);
         }
+        if let PitchController::AnalyzerAutopilot { autopilot } = pitch {
+            autopilot.validate()?;
+            if reference.autopilot_trim_table.is_none() {
+                return Err(TailControlError::InvalidController);
+            }
+        }
+        if let YawController::AnalyzerHeadingHold { heading_hold } = yaw {
+            heading_hold.validate()?;
+        }
         let pitch_bounds = match pitch {
-            PitchController::Rate { .. } => None,
+            PitchController::Rate { .. } | PitchController::AnalyzerAutopilot { .. } => None,
             PitchController::AttitudeRate {
                 pitch_offset_bounds_rad,
                 ..
