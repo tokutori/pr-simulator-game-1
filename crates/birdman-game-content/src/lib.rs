@@ -23,3 +23,12 @@ pub const VENUE_ANALYSIS_JSON: &[u8] = include_bytes!("../../../assets/biwa-anal
 /// Original default controller, decoded through the same contract as selected files.
 pub const DEFAULT_CONTROLLER_JSON: &[u8] =
     include_bytes!("../../../assets/controllers/default-rate-v1.json");
+
+/// Original bundled analyzer-autopilot controller (command slew 0.10 rad/s).
+pub const AUTOPILOT_SLEW010_CONTROLLER_JSON: &[u8] =
+    include_bytes!("../../../assets/controllers/autopilot-slew010-v1.json");
+
+/// Original bundled analyzer-autopilot controller (exponential-decay inner
+/// loop, alpha-guard threshold 0.110 rad).
+pub const AUTOPILOT_EXP06_G0110_CONTROLLER_JSON: &[u8] =
+    include_bytes!("../../../assets/controllers/autopilot-exp06-g0110-v1.json");

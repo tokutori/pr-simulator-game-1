@@ -594,14 +594,24 @@ impl ApplicationAuthority {
             controller_name: self
                 .application
                 .controller()
-                .map(|selected| {
-                    if selected.is_bundled() {
-                        "既定の制御設定"
-                    } else {
-                        selected.document().controller_id.as_str()
+                .map(|selected| match selected.bundled_kind() {
+                    Some(birdman_game_format::controller::BundledControllerKind::DefaultRate) => {
+                        "既定の制御設定（rate）"
                     }
+                    Some(
+                        birdman_game_format::controller::BundledControllerKind::AutopilotSlew010,
+                    ) => "オートパイロット slew010",
+                    Some(
+                        birdman_game_format::controller::BundledControllerKind::AutopilotExp06G0110,
+                    ) => "オートパイロット exp06-g0110",
+                    None => selected.document().controller_id.as_str(),
                 })
                 .unwrap_or("制御設定を準備できない"),
+            controller_bundled: self
+                .application
+                .controller()
+                .ok()
+                .and_then(|selected| selected.bundled_kind()),
             controller_notification: self
                 .storage
                 .configuration_notification(ConfigurationDocumentKind::Controller),

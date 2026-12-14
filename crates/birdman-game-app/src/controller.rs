@@ -1,11 +1,30 @@
 pub mod execution;
 mod wasm;
 
-use birdman_game_content::{AircraftDefinition, AircraftDefinitionError, DEFAULT_CONTROLLER_JSON};
-use birdman_game_core::{ControllerReference, TailControlProfile};
-use birdman_game_format::controller::{
-    ControllerDocument, ControllerFormatError, ControllerValidationIssue,
+use birdman_game_content::{
+    AUTOPILOT_EXP06_G0110_CONTROLLER_JSON, AUTOPILOT_SLEW010_CONTROLLER_JSON, AircraftDefinition,
+    AircraftDefinitionError, DEFAULT_CONTROLLER_JSON,
 };
+use birdman_game_core::{
+    AnalyzerAutopilotTrimPoint, AnalyzerAutopilotTrimTable, ControllerReference, TailControlProfile,
+};
+use birdman_game_format::controller::{
+    BundledControllerKind, ControllerDocument, ControllerFormatError, ControllerValidationIssue,
+    PitchControllerDocument,
+};
+
+/// Commanded speeds of the aircraft trim table resolved for the analyzer
+/// autopilot, covering the flare speed through the headwind cruise cap.
+const AUTOPILOT_TRIM_SPEEDS_MPS: [f64; 8] = [7.2, 7.6, 8.0, 8.6, 9.25, 10.0, 10.6, 11.2];
+
+/// Original bytes of one bundled controller document.
+pub fn bundled_controller_json(kind: BundledControllerKind) -> &'static [u8] {
+    match kind {
+        BundledControllerKind::DefaultRate => DEFAULT_CONTROLLER_JSON,
+        BundledControllerKind::AutopilotSlew010 => AUTOPILOT_SLEW010_CONTROLLER_JSON,
+        BundledControllerKind::AutopilotExp06G0110 => AUTOPILOT_EXP06_G0110_CONTROLLER_JSON,
+    }
+}
 use sha2::{Digest, Sha256};
 
 /// Selected independently validated controller and its exact original bytes.
@@ -36,7 +55,13 @@ impl SelectedController {
 
     /// Selects the bundled document through the same independent validation path.
     pub fn bundled() -> Result<Self, ControllerFormatError> {
-        Self::decode(DEFAULT_CONTROLLER_JSON.to_vec())
+        Self::from_bundled(BundledControllerKind::DefaultRate)
+    }
+
+    /// Selects one bundled document through the same independent validation
+    /// path as a loaded controller file.
+    pub fn from_bundled(kind: BundledControllerKind) -> Result<Self, ControllerFormatError> {
+        Self::decode(bundled_controller_json(kind).to_vec())
     }
 
     /// Borrows independently validated settings.
@@ -61,6 +86,15 @@ impl SelectedController {
         self.original == DEFAULT_CONTROLLER_JSON
     }
 
+    /// Identifies which bundled document this selection's exact bytes are,
+    /// when they match one; a loaded file with a bundled identifier but
+    /// different bytes is not a bundled selection.
+    pub fn bundled_kind(&self) -> Option<BundledControllerKind> {
+        BundledControllerKind::ALL
+            .into_iter()
+            .find(|kind| self.original == bundled_controller_json(*kind))
+    }
+
     /// Resolves the current pair; failure blocks flight preparation, not selection.
     pub fn prepare(
         &self,
@@ -75,11 +109,39 @@ impl SelectedController {
         if !issues.is_empty() {
             return Err(ControllerPreparationError::Pair(issues));
         }
-        let reference =
+        let mut reference =
             ControllerReference::try_new(trim.theta_rad(), trim.conditions().airspeed_mps())
                 .map_err(|cause| {
                     ControllerPreparationError::Document(ControllerFormatError::Core(cause))
                 })?;
+        if let PitchControllerDocument::AnalyzerAutopilot { autopilot } = self.document.pitch {
+            // The trim table is aircraft-derived: solve the movable-pilot
+            // trim position and pitch at each commanded speed of the
+            // selected aircraft. Speeds whose trim does not solve (below
+            // the aircraft's minimum trim speed) are omitted and the
+            // table clamps to its lowest row, as in the analyzer.
+            let mut points = Vec::new();
+            let mut last_error = None;
+            for speed_mps in AUTOPILOT_TRIM_SPEEDS_MPS {
+                match aircraft.trim_at_speed(speed_mps, autopilot.trim.alpha_bounds_rad) {
+                    Ok(solved) => points.push(AnalyzerAutopilotTrimPoint {
+                        speed_mps,
+                        pilot_position_m: solved.pilot_position_m(),
+                        pitch_rad: solved.theta_rad(),
+                    }),
+                    Err(cause) => last_error = Some(cause),
+                }
+            }
+            if points.len() < 2 {
+                return Err(ControllerPreparationError::Aircraft(
+                    last_error.expect("fewer than two solved speeds implies a trim failure"),
+                ));
+            }
+            let trim_table = AnalyzerAutopilotTrimTable::try_new(&points).map_err(|cause| {
+                ControllerPreparationError::Document(ControllerFormatError::Core(cause))
+            })?;
+            reference = reference.with_autopilot_trim_table(trim_table);
+        }
         self.document
             .core_profile(reference, trim.alpha_rad())
             .map_err(ControllerPreparationError::Document)

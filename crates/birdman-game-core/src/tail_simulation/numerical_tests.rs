@@ -221,6 +221,7 @@ fn integrate(
                     euler_rad: regular.then_some(angles),
                     airspeed_mps: 0.0,
                     datum_alpha_rad: None,
+                    true_state: None,
                 },
                 control_dt,
                 aircraft.tail_actuators(),
