@@ -1,0 +1,122 @@
+{
+  "schema_version": 1,
+  "controller_id": "autopilot-cruise87-slew009-flare05-v1",
+  "pitch": {
+    "template": "analyzer_autopilot",
+    "autopilot": {
+      "schedule": {
+        "target_speed_mps": 9.25,
+        "cruise_offset_mps": -0.55,
+        "headwind_gain": 0.45,
+        "cruise_speed_cap_mps": 10.7,
+        "commanded_speed_tau_seconds": 0.3,
+        "flare_commanded_speed_tau_seconds": 0.08
+      },
+      "outer": {
+        "speed_pitch_gain_rad_per_mps": 0.025,
+        "sink_pitch_gain_rad_per_mps": 0.12,
+        "pitch_command_tau_seconds": 0.25,
+        "pitch_command_bounds_rad": [
+          -0.12,
+          0.16
+        ],
+        "speed_floor_mps": 8.2,
+        "speed_floor_gain_rad_per_mps": 0.06,
+        "speed_derivative_pitch_gain_rad_per_mps2": 0.01,
+        "speed_derivative_tau_seconds": 0.3,
+        "energy_rate_gain_rad_per_mps": 0.0,
+        "energy_sink_command_mps": 0.25,
+        "energy_rate_tau_seconds": 0.5,
+        "maccready_gain": 0.0,
+        "maccready_tau_seconds": 2.5,
+        "maccready_cap_mps": 1.5,
+        "maccready_fade_m": 4.0
+      },
+      "inner": {
+        "pitch_gain": 0.8,
+        "pitch_rate_gain": 0.45,
+        "exp_decay_lambda_per_second": 0.0,
+        "exp_command_feedforward": 0.0,
+        "pitch_command_rate_tau_seconds": 0.15,
+        "command_slew_rad_per_second": 0.09,
+        "elevator_limit_rad": 0.19,
+        "slew_relax_max_rad_per_second": 0.0,
+        "nosedown_pitch_gain_extra": 0.0,
+        "nosedown_launch_only": false,
+        "launch_fade_seconds": 8.0
+      },
+      "trim": {
+        "feedforward_rad_per_m": 0.55,
+        "integral_rad_per_mps_second": 0.008,
+        "integral_limit_rad": 0.04,
+        "integral_altitude_margin_m": 1.0,
+        "integral_speed_error_gate_mps": 1.5,
+        "alpha_bounds_rad": [
+          -0.05,
+          0.2
+        ],
+        "disturbance_limit_rad": 0.0,
+        "disturbance_rate_rad_per_mps_second": 0.012,
+        "disturbance_slew_max_rad_per_second": 0.35
+      },
+      "flare": {
+        "speed_mps": 7.15,
+        "sink_rate_gain_per_second": 0.35,
+        "floor_altitude_m": 1.32,
+        "start_altitude_m": 3.0,
+        "contact_altitude_m": 1.32,
+        "entry_band_m": 0.5,
+        "reentry_hysteresis_m": 0.75,
+        "representative_sink_tau_seconds": 0.4,
+        "sink_command_max_mps": 0.35,
+        "monotone_reference": true,
+        "monotone_reference_tau_seconds": 0.3,
+        "pitch_command_tau_seconds": 0.5
+      },
+      "alpha_guard": {
+        "threshold_rad": 0.115,
+        "floor_gain": 6.0,
+        "floor_cap_rad": 0.0,
+        "pitch_floor_rad": -1.0,
+        "pitch_floor_launch_rad": -1.0
+      }
+    }
+  },
+  "yaw": {
+    "template": "analyzer_heading_hold",
+    "heading_gain": 0.6,
+    "yaw_rate_gain": 0.4,
+    "rudder_limit_rad": 0.06,
+    "rudder_tau_seconds": 0.0
+  },
+  "incidence_bounds_rad": [
+    [
+      -0.19,
+      0.19
+    ],
+    [
+      -0.06,
+      0.06
+    ]
+  ],
+  "body_rate_bounds_rad_per_second": [
+    [
+      -0.2,
+      0.2
+    ],
+    [
+      -0.2,
+      0.2
+    ]
+  ],
+  "shared_authority": 0.5,
+  "angle_of_attack_guard": {
+    "alpha_interval_rad": [
+      -0.5,
+      0.5
+    ],
+    "pilot_position_onset_fraction": 0.5,
+    "preview_seconds": 1.0,
+    "pitch_gain_seconds": 1.6
+  }
+}

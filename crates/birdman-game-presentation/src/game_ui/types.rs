@@ -28,7 +28,7 @@ pub struct GameUiState {
     pub analysis_chart: GameUiAnalysisChart,
     /// Reference overlays switched on for the analysis charts, indexed by
     /// [`ReferenceController::index`]. All off for each new flight result.
-    pub reference_toggles: [bool; 4],
+    pub reference_toggles: [bool; 9],
     /// Read-only analysis query position in seconds.
     pub analysis_time_seconds: f64,
     /// Paused menu selection.
@@ -48,7 +48,7 @@ impl Default for GameUiState {
             technical_open: false,
             result_tab: GameUiResultTab::Summary,
             analysis_chart: GameUiAnalysisChart::Map,
-            reference_toggles: [false; 4],
+            reference_toggles: [false; 9],
             analysis_time_seconds: 0.0,
             pause_overlay: GameUiPauseOverlay::Menu,
             replay_view: GameUiReplayView::Cinematic,

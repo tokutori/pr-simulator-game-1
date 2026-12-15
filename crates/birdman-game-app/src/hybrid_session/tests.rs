@@ -750,10 +750,10 @@ fn bundled_autopilots_fly_further_than_the_uncontrolled_aircraft() {
         ControlMode::Manual,
         TailPilotPositionCommand::Hold,
     );
-    for kind in [
-        BundledControllerKind::AutopilotSlew010,
-        BundledControllerKind::AutopilotExp06G0110,
-    ] {
+    for kind in BundledControllerKind::ALL
+        .into_iter()
+        .filter(|kind| *kind != BundledControllerKind::DefaultRate)
+    {
         let controller = crate::SelectedController::from_bundled(kind).unwrap();
         assert_eq!(controller.bundled_kind(), Some(kind));
         let (distance_m, session) = fly_neutral(
@@ -840,5 +840,5 @@ fn bundled_autopilot_record_identity_separates_by_controller_sha() {
     }
     identities.sort();
     identities.dedup();
-    assert_eq!(identities.len(), 3);
+    assert_eq!(identities.len(), BundledControllerKind::ALL.len());
 }

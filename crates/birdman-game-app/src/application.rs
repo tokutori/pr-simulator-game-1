@@ -68,7 +68,7 @@ pub enum ReferenceController {
 
 impl ReferenceController {
     /// Every reference in result-analysis presentation order.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 9] = [
         Self::Bundled {
             controller: BundledControllerKind::DefaultRate,
         },
@@ -78,21 +78,28 @@ impl ReferenceController {
         Self::Bundled {
             controller: BundledControllerKind::AutopilotExp06G0110,
         },
+        Self::Bundled {
+            controller: BundledControllerKind::AutopilotGuardKqCruise87,
+        },
+        Self::Bundled {
+            controller: BundledControllerKind::AutopilotCruise87Slew009Flare05,
+        },
+        Self::Bundled {
+            controller: BundledControllerKind::AutopilotDob,
+        },
+        Self::Bundled {
+            controller: BundledControllerKind::AutopilotTurb212,
+        },
+        Self::Bundled {
+            controller: BundledControllerKind::AutopilotQuiet1,
+        },
         Self::HandsOff {},
     ];
 
     /// Shared presentation label naming this reference.
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Bundled {
-                controller: BundledControllerKind::DefaultRate,
-            } => "既定 rate",
-            Self::Bundled {
-                controller: BundledControllerKind::AutopilotSlew010,
-            } => "オートパイロット slew010",
-            Self::Bundled {
-                controller: BundledControllerKind::AutopilotExp06G0110,
-            } => "オートパイロット exp06-g0110",
+            Self::Bundled { controller } => controller.label(),
             Self::HandsOff {} => "hands-off",
         }
     }
@@ -109,7 +116,22 @@ impl ReferenceController {
             Self::Bundled {
                 controller: BundledControllerKind::AutopilotExp06G0110,
             } => 2,
-            Self::HandsOff {} => 3,
+            Self::Bundled {
+                controller: BundledControllerKind::AutopilotGuardKqCruise87,
+            } => 3,
+            Self::Bundled {
+                controller: BundledControllerKind::AutopilotCruise87Slew009Flare05,
+            } => 4,
+            Self::Bundled {
+                controller: BundledControllerKind::AutopilotDob,
+            } => 5,
+            Self::Bundled {
+                controller: BundledControllerKind::AutopilotTurb212,
+            } => 6,
+            Self::Bundled {
+                controller: BundledControllerKind::AutopilotQuiet1,
+            } => 7,
+            Self::HandsOff {} => 8,
         }
     }
 
@@ -256,7 +278,7 @@ pub struct ApplicationSession {
     display_settings: crate::display_settings::DisplaySettings,
     prepared: Option<PreparedFlight>,
     attract: Option<AttractMetadata>,
-    references: [Option<ReferenceCache>; 4],
+    references: [Option<ReferenceCache>; 9],
     archived: Option<ArchiveMetadata>,
     record_source_id: Option<RecordSourceId>,
     flight_clock: crate::flight_clock::FlightFrameClock,
@@ -317,7 +339,7 @@ impl ApplicationSession {
             display_settings: crate::display_settings::DisplaySettings::default(),
             prepared: None,
             attract: None,
-            references: [None, None, None, None],
+            references: [const { None }; 9],
             archived: None,
             record_source_id: Some(RecordSourceId(0)),
             flight_clock: crate::flight_clock::FlightFrameClock::default(),
@@ -392,7 +414,7 @@ impl ApplicationSession {
         self.refresh_controller_pair();
         self.prepared = None;
         self.attract = None;
-        self.references = [None, None, None, None];
+        self.references = [const { None }; 9];
         Ok(())
     }
 
@@ -726,7 +748,7 @@ impl ApplicationSession {
                     self.seed,
                 )?;
                 self.prepared = None;
-                self.references = [None, None, None, None];
+                self.references = [const { None }; 9];
                 return Ok(());
             }
         };

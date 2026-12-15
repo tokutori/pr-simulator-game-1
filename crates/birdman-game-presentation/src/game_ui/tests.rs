@@ -1459,25 +1459,13 @@ fn flight_setup_keeps_progress_and_feedback_lines() {
 }
 
 #[test]
-fn setup_offers_the_three_bundled_controllers_as_shared_choices() {
+fn setup_offers_every_bundled_controller_as_a_shared_choice() {
     use birdman_game_format::controller::BundledControllerKind;
     let mut session = GameSession::new();
     session.open_setup().unwrap();
     let platform = platform();
-    for (selected, id) in [
-        (
-            BundledControllerKind::DefaultRate,
-            "game-setup-controller-default-rate",
-        ),
-        (
-            BundledControllerKind::AutopilotSlew010,
-            "game-setup-controller-autopilot-slew010",
-        ),
-        (
-            BundledControllerKind::AutopilotExp06G0110,
-            "game-setup-controller-autopilot-exp06-g0110",
-        ),
-    ] {
+    for selected in BundledControllerKind::ALL {
+        let id = format!("game-setup-controller-{}", selected.slug());
         let mut context = context(&session, difficulty(), &platform);
         context.controller_bundled = Some(selected);
         let view = game_ui_view(&GameUiState::default(), &context).unwrap();
@@ -1494,8 +1482,8 @@ fn setup_offers_the_three_bundled_controllers_as_shared_choices() {
                 )
             })
             .collect();
-        assert_eq!(choices.len(), 3);
-        let chosen = control(&view, id);
+        assert_eq!(choices.len(), BundledControllerKind::ALL.len());
+        let chosen = control(&view, &id);
         assert!(matches!(
             &chosen.content,
             GameUiControlContent::Button {
@@ -6308,7 +6296,7 @@ fn reference_curves_overlay_standard_panels_with_legend_and_expanded_axes() {
         gravity: birdman_game_core::Gravity::try_new(9.80665).unwrap(),
     });
 
-    let mut toggles = [false; 4];
+    let mut toggles = [false; 9];
     toggles[ReferenceController::HandsOff {}.index()] = true;
     for (chart, own_series, reference_series) in [
         (GameUiAnalysisChart::Altitude, 1, 1),
@@ -6413,7 +6401,7 @@ fn reference_curves_overlay_standard_panels_with_legend_and_expanded_axes() {
     }
     // With every toggle off, no reference series is drawn.
     let state = GameUiState {
-        reference_toggles: [false; 4],
+        reference_toggles: [false; 9],
         ..state
     };
     let view = game_ui_view(&state, &supplied).unwrap();
