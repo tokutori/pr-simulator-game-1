@@ -1656,9 +1656,14 @@ export type GameUiAnalysisChart = "map" | "altitude" | "speed" | "attitude" | "a
  * Reference flight selectable for overlay on the result analysis charts.
  *
  * A reference flight is generated under the player flight's aircraft,
- * weather and seed with neutral input. Bundled controllers fly with
- * Automatic assistance; hands-off flies Manual with zero intent, zero
- * rate target and the pilot position held at its trim position.
+ * weather and seed with neutral tail input. Bundled controllers fly with
+ * Automatic assistance; hands-off flies Manual with zero intent and zero
+ * rate target. Every reference replays the player flight's recorded
+ * pilot-position commands tick by tick, so the comparison holds the
+ * measured centre-of-gravity trajectory fixed and varies only the tail
+ * control; past the recorded flight's end the last pilot position is
+ * held. Without a retained player record the pilot position is held at
+ * its trim position throughout.
  */
 export type ReferenceController = {
     /**
