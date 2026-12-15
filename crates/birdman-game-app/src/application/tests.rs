@@ -1803,6 +1803,90 @@ fn reference_records_fly_neutral_input_to_water_contact_and_cache_by_conditions(
 }
 
 #[test]
+fn reference_record_replays_recorded_pilot_position_commands() {
+    use birdman_game_core::TailPilotPositionIntent;
+    // Fly the player flight with two recorded centre-of-gravity moves.
+    let mut application = ApplicationSession::new(ControlMode::Automatic, 42);
+    execute(&mut application, SessionCommand::OpenSetup {});
+    execute(
+        &mut application,
+        SessionCommand::SelectWeather {
+            weather: WeatherClass::Calm,
+        },
+    );
+    execute(&mut application, SessionCommand::Prepare {});
+    launch(&mut application);
+    let set = |value: f64| {
+        TailFlightTickInput::new(
+            TailPilotIntent::try_new(0.0, 0.0).unwrap(),
+            TailRateTarget::try_new(0.0, 0.0).unwrap(),
+            TailPilotPositionCommand::Set(TailPilotPositionIntent::try_new(value).unwrap()),
+        )
+    };
+    let mut finalized = false;
+    for tick in 0..6_000_u64 {
+        let input = match tick {
+            100..300 => set(0.25),
+            600..800 => set(-0.15),
+            _ => neutral(),
+        };
+        application.advance_tail_flight_tick(input).unwrap();
+        if application.core_session().snapshot().phase() == SessionPhase::Result {
+            finalized = true;
+            break;
+        }
+    }
+    assert!(finalized, "the player flight did not finalize");
+    let commands_of = |record: &FlightRecord| -> Vec<TailPilotPositionCommand> {
+        record
+            .samples()
+            .iter()
+            .filter_map(|sample| sample.controls.input_from_previous)
+            .map(|input| input.pilot_position_command())
+            .collect()
+    };
+    let position_range = |record: &FlightRecord| -> f64 {
+        let positions: Vec<f64> = record
+            .samples()
+            .iter()
+            .map(|sample| sample.flight_state.pilot_position_m())
+            .collect();
+        positions.iter().copied().fold(f64::MIN, f64::max)
+            - positions.iter().copied().fold(f64::MAX, f64::min)
+    };
+    let player = application.core_session().playback_record().unwrap();
+    let player_commands = commands_of(player);
+    assert!(
+        player_commands.len() > 800,
+        "player ticks {}",
+        player_commands.len()
+    );
+    assert!(
+        position_range(player) > 0.05,
+        "the recorded pilot position moved"
+    );
+
+    application.ensure_reference_record(ReferenceController::HandsOff {});
+    let reference = application
+        .reference_record(ReferenceController::HandsOff {})
+        .expect("hands-off reference generated");
+    let reference_commands = commands_of(reference);
+    // Every overlapping tick replays the recorded command exactly; past
+    // the recorded flight's end the last pilot position is held.
+    let overlap = player_commands.len().min(reference_commands.len());
+    assert_eq!(&reference_commands[..overlap], &player_commands[..overlap]);
+    assert!(
+        reference_commands[overlap..]
+            .iter()
+            .all(|command| *command == TailPilotPositionCommand::Hold)
+    );
+    assert!(
+        position_range(reference) > 0.05,
+        "the reference pilot position follows the recorded trajectory"
+    );
+}
+
+#[test]
 fn attract_playback_resumes_after_external_availability_recovers() {
     let mut application = ApplicationSession::default();
     execute(&mut application, SessionCommand::EnterAttract {});
