@@ -12,7 +12,7 @@ pub use flight::{FlightFrameError, FlightFrameReport};
 use birdman_game_core::{
     AircraftModel, BriefingFailure, ControlMode, CountdownProgress, FlightRecord, GameSession,
     GameSessionError, Gravity, HybridLimits, PauseReason, SessionPhase, SessionSnapshot,
-    TailFlightTickInput,
+    TailFlightTickInput, TailPilotPositionCommand,
 };
 use birdman_game_format::controller::BundledControllerKind;
 use birdman_game_format::{
@@ -48,9 +48,14 @@ pub enum AngleOfAttackProtection {
 /// Reference flight selectable for overlay on the result analysis charts.
 ///
 /// A reference flight is generated under the player flight's aircraft,
-/// weather and seed with neutral input. Bundled controllers fly with
-/// Automatic assistance; hands-off flies Manual with zero intent, zero
-/// rate target and the pilot position held at its trim position.
+/// weather and seed with neutral tail input. Bundled controllers fly with
+/// Automatic assistance; hands-off flies Manual with zero intent and zero
+/// rate target. Every reference replays the player flight's recorded
+/// pilot-position commands tick by tick, so the comparison holds the
+/// measured centre-of-gravity trajectory fixed and varies only the tail
+/// control; past the recorded flight's end the last pilot position is
+/// held. Without a retained player record the pilot position is held at
+/// its trim position throughout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -60,9 +65,9 @@ pub enum ReferenceController {
         /// Bundled controller to fly.
         controller: BundledControllerKind,
     },
-    /// Manual flight with neutral input and held pilot position, prepared
-    /// with the bundled default controller document's structural limits
-    /// and angle-of-attack guard.
+    /// Manual flight with neutral tail input and the recorded pilot
+    /// position replayed, prepared with the bundled default controller
+    /// document's structural limits and angle-of-attack guard.
     HandsOff {},
 }
 
@@ -131,12 +136,14 @@ impl ReferenceController {
 }
 
 /// Conditions identifying one generated reference flight. A cached record
-/// is reused only while the selected aircraft, weather and seed match.
+/// is reused only while the selected aircraft, weather, seed and the
+/// recorded pilot-position trajectory match.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ReferenceConditions {
     aircraft_identity: [u8; 32],
     weather: WeatherClass,
     seed: u64,
+    pilot_trajectory: u64,
 }
 
 /// One reference slot: the conditions attempted and the generated record,
@@ -979,18 +986,68 @@ impl ApplicationSession {
             aircraft_identity: self.aircraft().ok()?.identity(),
             weather: self.difficulty.weather(),
             seed: self.seed,
+            pilot_trajectory: self.recorded_pilot_trajectory_fingerprint(),
         })
     }
 
+    /// Pilot-position commands recorded by the retained player flight, in
+    /// tick order from launch. Each recorded sample carrying an input
+    /// contributes the command applied over the interval that produced
+    /// it; the fractional terminal sample contributes the final partial
+    /// interval's command. Empty without a retained record.
+    fn recorded_pilot_commands(&self) -> Vec<TailPilotPositionCommand> {
+        let Some(record) = self.core_session().playback_record() else {
+            return Vec::new();
+        };
+        record
+            .samples()
+            .iter()
+            .filter_map(|sample| sample.controls.input_from_previous)
+            .map(|input| input.pilot_position_command())
+            .collect()
+    }
+
+    /// Fingerprint of the retained record's pilot-position trajectory,
+    /// identifying the reference cache entry generated from it. FNV-1a
+    /// over each recorded command's kind and normalized value bits,
+    /// seeded with the command count; computed by scanning the record
+    /// so per-frame condition checks allocate nothing.
+    fn recorded_pilot_trajectory_fingerprint(&self) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        let mut count = 0_u64;
+        if let Some(record) = self.core_session().playback_record() {
+            for input in record
+                .samples()
+                .iter()
+                .filter_map(|sample| sample.controls.input_from_previous)
+            {
+                count += 1;
+                let (kind, value) = match input.pilot_position_command() {
+                    TailPilotPositionCommand::Hold => (0_u64, 0_u64),
+                    TailPilotPositionCommand::Set(intent) => (1, intent.value().to_bits()),
+                };
+                for word in [kind, value] {
+                    for byte in word.to_le_bytes() {
+                        hash ^= u64::from(byte);
+                        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                    }
+                }
+            }
+        }
+        hash ^ count
+    }
+
     /// Generates and caches one reference flight on first request under the
-    /// current aircraft, weather and seed.
+    /// current aircraft, weather, seed and recorded pilot trajectory.
     ///
     /// The reference flies the selected aircraft with the player flight's
     /// weather and seed, Automatic assistance for a bundled controller or
-    /// Manual for hands-off, and neutral input throughout. Generation
-    /// failure leaves the slot empty under those conditions; the caller
-    /// presents the chart without that series. Changing the aircraft or
-    /// the difficulty selection discards every cached reference.
+    /// Manual for hands-off, neutral tail input throughout, and the
+    /// player flight's recorded pilot-position commands replayed tick by
+    /// tick. Generation failure leaves the slot empty under those
+    /// conditions; the caller presents the chart without that series.
+    /// Changing the aircraft or the difficulty selection discards every
+    /// cached reference.
     pub fn ensure_reference_record(&mut self, reference: ReferenceController) {
         let conditions = self.reference_conditions();
         let slot = &mut self.references[reference.index()];
@@ -1018,13 +1075,20 @@ impl ApplicationSession {
                 ))
             })?;
         let difficulty = self.difficulty.with_assistance(reference.assistance());
-        let input = neutral_flight_input()?;
-        build_flight_record(aircraft, &controller, difficulty, self.seed, |_| Ok(input))
-            .map(|(record, _)| record)
+        let pilot_commands = self.recorded_pilot_commands();
+        build_flight_record(aircraft, &controller, difficulty, self.seed, |tick| {
+            let command = pilot_commands
+                .get(tick as usize)
+                .copied()
+                .unwrap_or(TailPilotPositionCommand::Hold);
+            neutral_flight_input(command)
+        })
+        .map(|(record, _)| record)
     }
 
     /// Borrows a generated reference record while its conditions still
-    /// match the selected aircraft, weather and seed.
+    /// match the selected aircraft, weather, seed and recorded pilot
+    /// trajectory.
     pub fn reference_record(&self, reference: ReferenceController) -> Option<&FlightRecord> {
         let cache = self.references[reference.index()].as_ref()?;
         if cache.conditions != self.reference_conditions() {
@@ -1145,8 +1209,8 @@ fn build_demo_record(
     let difficulty = crate::default_difficulty(ControlMode::Automatic)
         .with_information(InformationLevel::Minimal)
         .with_weather(WeatherClass::Calm);
-    build_flight_record(aircraft, controller, difficulty, 0xD3A0, |elapsed| {
-        demo_flight_input(elapsed)
+    build_flight_record(aircraft, controller, difficulty, 0xD3A0, |tick| {
+        demo_flight_input(tick as f64 / f64::from(birdman_game_core::PHYSICS_HZ))
     })
 }
 
@@ -1159,7 +1223,7 @@ fn build_flight_record(
     controller: &crate::SelectedController,
     difficulty: DifficultySettings,
     seed: u64,
-    input: impl Fn(f64) -> Result<TailFlightTickInput, ApplicationError>,
+    input: impl Fn(u64) -> Result<TailFlightTickInput, ApplicationError>,
 ) -> Result<(FlightRecord, AttractMetadata), ApplicationError> {
     let mut builder = GameSession::new();
     builder.open_setup().map_err(ApplicationError::Session)?;
@@ -1194,7 +1258,7 @@ fn build_flight_record(
         .loads(aircraft.definition(), &surfaces, &height_levels)
         .map_err(ApplicationError::Session)?;
     for tick in 0..GENERATED_RECORD_MAX_TICKS {
-        let input = input(tick as f64 / f64::from(birdman_game_core::PHYSICS_HZ))?;
+        let input = input(tick)?;
         if let Err(error) = prepared.advance(&mut builder, aircraft.definition(), input, &loads)
             && builder.snapshot().phase() != SessionPhase::Result
         {
@@ -1225,14 +1289,17 @@ fn build_flight_record(
     ))
 }
 
-/// Neutral reference input: zero intent, zero rate target, pilot position
-/// held at its trim position.
-fn neutral_flight_input() -> Result<TailFlightTickInput, ApplicationError> {
-    use birdman_game_core::{TailPilotIntent, TailPilotPositionCommand, TailRateTarget};
+/// Neutral tail input carrying one pilot-position command: zero intent
+/// and zero rate target, with the centre-of-gravity demand replayed from
+/// the player flight's record.
+fn neutral_flight_input(
+    pilot_position: TailPilotPositionCommand,
+) -> Result<TailFlightTickInput, ApplicationError> {
+    use birdman_game_core::{TailPilotIntent, TailRateTarget};
     Ok(TailFlightTickInput::new(
         TailPilotIntent::try_new(0.0, 0.0).map_err(ApplicationError::Input)?,
         TailRateTarget::try_new(0.0, 0.0).map_err(ApplicationError::Input)?,
-        TailPilotPositionCommand::Hold,
+        pilot_position,
     ))
 }
 

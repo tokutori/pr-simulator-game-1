@@ -78,7 +78,7 @@ AnalyzerAutopilotはAnalyzerのelevator-autopilot（slew010、exp06-g0110）を�
 - トリム: 準備時に選択機体のtrim表を指令速度ごとに解き、trim pitchとtrimパイロット位置を封印する。trimが解けない低速側の行は除き、表の下端でclampする。alpha探索区間はcontroller JSONの`trim.alpha_bounds_rad`が定める。トリムfeedforwardは現在のパイロット位置を観測し、trim位置との差を昇降舵で補償する。固定重心を前提としない。巡航帯の低帯域トリム積分が定常trim誤差を吸収する。
 - 方位保持: AnalyzerHeadingHoldは発航時headingを封印した目標とし、方位誤差とyaw角速度から方向舵指令を作り±0.06 radでclampする。利用者の旋回入力で目標方位は移動しない。
 - 混合: 同梱オートパイロット文書の混合比Aは1.0とし、混合・自動では制御器指令をそのまま使う。手動では利用者指令を使う。文書の迎角soft保護は広い運用帯とし、オートパイロット内部の迎角ガードfloorが失速保護を担う。
-- 結果分析の参照曲線: 同梱3制御器とhands-off（手動・中立入力・パイロット位置Hold）の参照飛行を、プレイヤー飛行と同一の機体・天候・seedで生成し、結果グラフへ重ね描く。表示条件と生成規則は[ゲームプレイとUI](gameplay-and-ui.md)のAnalysisとReplayに従う。
+- 結果分析の参照曲線: 同梱3制御器とhands-off（手動・尾翼中立入力）の参照飛行を、プレイヤー飛行と同一の機体・天候・seedで生成し、結果グラフへ重ね描く。パイロット位置はプレイヤー飛行の記録済み重心移動指令をtickごとに再生し、記録終了後は最後の位置を保持する。重心軌跡を実測条件として固定し、尾翼制御だけを比較する。表示条件と生成規則は[ゲームプレイとUI](gameplay-and-ui.md)のAnalysisとReplayに従う。
 
 ## 外部controller
 
