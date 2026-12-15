@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Supported binary controller ABI.
-pub const ABI_VERSION: u16 = 1;
+pub const ABI_VERSION: u16 = 2;
 /// Resource policy incorporated into the execution identity.
 pub const RESOURCE_POLICY_VERSION: u32 = 1;
 /// Lockstep process exchanges include a bounded response interval.
@@ -37,11 +37,12 @@ pub const ANGLES_BYTES: usize = 80;
 pub const ACCEPTED_BYTES: usize = 144;
 /// Fixed Finish request length.
 pub const FINISH_BYTES: usize = 160;
-/// All defined observation validity bits.
-pub const OBSERVATION_MASK: u64 = (1u64 << 40) - 1;
-/// Required finite observations, excluding independently optional aerodynamic angles and Hold.
-pub const REQUIRED_OBSERVATIONS: u64 =
-    OBSERVATION_MASK & !((1 << 23) | (1 << 24) | (1 << 25) | (1 << 38));
+/// All defined observation validity bits: slots 0..=19 of the
+/// sensor observation; slots 20..=39 are reserved and must be zero.
+pub const OBSERVATION_MASK: u64 = (1u64 << 20) - 1;
+/// Required finite observations, excluding the optional pilot
+/// position command slot 18 (present only for a Set command).
+pub const REQUIRED_OBSERVATIONS: u64 = OBSERVATION_MASK & !(1 << 18);
 const MAGIC: u32 = 0x3143_4d42;
 
 /// Invalid fixed binary contract, before any state is adopted.
@@ -218,10 +219,22 @@ pub struct InitPayload {
     pub requested_mode: u32,
     /// Guard-present bit0 and initial-heading-present bit1.
     pub flags: u32,
-    /// Five PID blocks and the fixed operating/structural values from ABI 1.
+    /// Five PID blocks and the fixed operating/structural values from ABI 2.
     pub values: [f64; 71],
 }
-/// Same-boundary true physical observations and admitted pilot requests.
+/// Same-boundary sensor observations and admitted pilot requests.
+///
+/// The value slots are the single sensor observation contract shared
+/// with the analyzer division: 0 time (s), 1 tick dt (s), 2 previous
+/// accepted dt (s), 3 gyro pitch rate q, 4 attitude pitch, 5 pitot
+/// airspeed, 6 rangefinder altitude, 7 headwind estimate input,
+/// 8 vertical specific force (down positive), 9 heading, 10 yaw
+/// rate r, 11 pilot position, 12 elevator incidence encoder,
+/// 13 rudder incidence encoder, 14 manual nose-up intent,
+/// 15 manual turn intent, 16 desired pitch rate, 17 desired yaw
+/// rate, 18 pilot position command (Set only), 19 authority.
+/// Sink rate and angle of attack have no slot: no sensor measures
+/// them, so they cannot leak to the controller as truth.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EvaluatePayload {
     /// Current accepted tick counter.
@@ -441,15 +454,15 @@ impl ControllerFrame {
             || p.pilot_command_kind > 1
             || p.valid_mask & !OBSERVATION_MASK != 0
             || p.valid_mask & REQUIRED_OBSERVATIONS != REQUIRED_OBSERVATIONS
-            || ((p.valid_mask >> 38) & 1) != u64::from(p.pilot_command_kind == 1)
+            || ((p.valid_mask >> 18) & 1) != u64::from(p.pilot_command_kind == 1)
             || p.values[0] < 0.0
             || p.values[1] <= 0.0
             || p.values[2] < 0.0
-            || p.values[22] < 0.0
-            || !(-1.0..=1.0).contains(&p.values[34])
-            || !(-1.0..=1.0).contains(&p.values[35])
-            || !(-1.0..=1.0).contains(&p.values[38])
-            || !(0.0..=1.0).contains(&p.values[39])
+            || p.values[5] < 0.0
+            || !(-1.0..=1.0).contains(&p.values[14])
+            || !(-1.0..=1.0).contains(&p.values[15])
+            || !(-1.0..=1.0).contains(&p.values[18])
+            || !(0.0..=1.0).contains(&p.values[19])
         {
             return Err(ProtocolError::InvalidValue);
         }
@@ -913,7 +926,7 @@ mod tests {
     fn observation_missingness_and_complete_frame_framing_are_checked() {
         let mut values = [0.0; 40];
         values[1] = 0.01;
-        values[3] = 1.0;
+        values[5] = 9.0;
         let observation = EvaluatePayload {
             tick: 0,
             valid_mask: REQUIRED_OBSERVATIONS,
@@ -929,7 +942,7 @@ mod tests {
             observation
         );
         let mut invalid = observation;
-        invalid.values[23] = 0.5;
+        invalid.values[23] = 0.5; // reserved slot must stay zero
         assert!(ControllerFrame::evaluate(header(ExchangeKind::Evaluate), invalid).is_err());
         let mut truncated = f.as_bytes().to_vec();
         truncated.pop();
@@ -984,7 +997,7 @@ impl ControllerExecutionDescriptor {
         let policy = self.resource_policy_version == RESOURCE_POLICY_VERSION
             || (matches!(self.artifact, ControllerArtifactIdentity::Sitl { .. })
                 && self.resource_policy_version == SITL_RESOURCE_POLICY_VERSION);
-        if self.abi_version != ABI_VERSION
+        if !matches!(self.abi_version, 1 | ABI_VERSION)
             || !policy
             || !text(&self.controller_id)
             || !sha(&self.controller_sha256)

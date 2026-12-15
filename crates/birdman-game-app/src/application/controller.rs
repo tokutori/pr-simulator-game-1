@@ -105,7 +105,7 @@ impl ApplicationSession {
                 .ok_or(ApplicationError::Session(
                     birdman_game_core::GameSessionError::InvalidTransition,
                 ))?;
-            let prepared = self.prepared.as_ref().ok_or(ApplicationError::Session(
+            let prepared = self.prepared.as_mut().ok_or(ApplicationError::Session(
                 birdman_game_core::GameSessionError::InvalidTransition,
             ))?;
             let definition = self
@@ -136,12 +136,14 @@ impl ApplicationSession {
                     .map_err(ApplicationError::Input)?,
                 birdman_game_core::TailPilotPositionCommand::Hold,
             );
+            let mode = prepared.execution.requested_mode();
             let observation = controller_observation(
                 state,
                 sensors,
                 demand,
-                prepared.execution.requested_mode(),
+                mode,
                 0.0,
+                &mut prepared.sensor_model,
             );
             self.controller_execution
                 .start_probe(observation, demand, self.controller_observed_ms);
@@ -349,50 +351,60 @@ pub(super) fn controller_observation(
     demand: birdman_game_core::TailFlightTickInput,
     mode: birdman_game_core::ControlMode,
     previous_seconds: f64,
+    sensor_model: &mut birdman_game_core::SensorObservationModel,
 ) -> birdman_game_format::external_controller::EvaluatePayload {
     use birdman_game_core::{ControlMode, TailPilotPositionCommand};
     let physical = state.flight_state();
+    let (euler, _regular) = birdman_game_core::flight_euler_angles(physical.attitude_body_to_ned());
+    let body_rate = physical.angular_velocity_body().components();
+    // The external controller receives the raw sensor frame of the
+    // single observation contract shared with the analyzer
+    // division, never the true state: sink rate and angle of
+    // attack have no slot, and every channel carries its sensor
+    // bias, noise, lag, delay or dropout.
+    let frame = sensor_model.measure(
+        state.tick_index(),
+        birdman_game_core::SensorTruth {
+            pitch_rate_rad_s: body_rate[1],
+            pitch_rad: euler[1],
+            airspeed_mps: sensors.telemetry.airspeed_mps,
+            altitude_m: sensors.telemetry.altitude_m,
+            ground_velocity_ned_mps: sensors.composite_cg_velocity_ned_mps.components(),
+            specific_force_down_mps2: sensors.specific_force_frd_mps2.components()[2],
+            heading_rad: euler[2],
+            yaw_rate_rad_s: body_rate[2],
+            pilot_position_m: physical.pilot_position_m(),
+        },
+    );
     let mut values = [0.0; 40];
     values[0] = state.tick_index() as f64 / f64::from(birdman_game_core::PHYSICS_HZ);
     values[1] = birdman_game_core::PHYSICS_DT_SECONDS;
     values[2] = previous_seconds;
-    values[3..7].copy_from_slice(&physical.attitude_body_to_ned().components());
-    values[7..10].copy_from_slice(&physical.angular_velocity_body().components());
-    values[10..13].copy_from_slice(&physical.datum_position_ned().components());
-    values[13..16].copy_from_slice(&physical.datum_velocity_ned().components());
-    values[16..19].copy_from_slice(&sensors.telemetry.composite_cg_position_ned_m.components());
-    values[19..22].copy_from_slice(&sensors.composite_cg_velocity_ned_mps.components());
-    values[22] = sensors.telemetry.airspeed_mps;
-    let mut mask = ((1u64 << 40) - 1) & !((1 << 23) | (1 << 24) | (1 << 25) | (1 << 38));
-    for (index, value) in [
-        (23, sensors.telemetry.angle_of_attack_rad),
-        (24, sensors.telemetry.sideslip_angle_rad),
-        (25, sensors.datum_alpha_rad),
-    ] {
-        if let Some(value) = value {
-            values[index] = value;
-            mask |= 1 << index;
-        }
-    }
-    values[26] = sensors.water_clearance_m;
-    values[27..30].copy_from_slice(&sensors.specific_force_frd_mps2.components());
-    values[30] = physical.pilot_position_m();
-    values[31] = physical.pilot_velocity_mps();
-    values[32] = state.incidence().elevator_rad();
-    values[33] = state.incidence().rudder_rad();
-    values[34] = demand.manual_intent().nose_up();
-    values[35] = demand.manual_intent().turn_right();
-    values[36] = demand.desired_body_rate().pitch_rad_per_second();
-    values[37] = demand.desired_body_rate().yaw_rad_per_second();
+    values[3] = frame.pitch_rate_rad_s;
+    values[4] = frame.pitch_rad;
+    values[5] = frame.airspeed_mps;
+    values[6] = frame.altitude_m;
+    values[7] = frame.headwind_mps;
+    values[8] = frame.specific_force_down_mps2;
+    values[9] = frame.heading_rad;
+    values[10] = frame.yaw_rate_rad_s;
+    values[11] = frame.pilot_position_m.unwrap_or(0.0);
+    values[12] = state.incidence().elevator_rad();
+    values[13] = state.incidence().rudder_rad();
+    values[14] = demand.manual_intent().nose_up();
+    values[15] = demand.manual_intent().turn_right();
+    values[16] = demand.desired_body_rate().pitch_rad_per_second();
+    values[17] = demand.desired_body_rate().yaw_rad_per_second();
+    let mut mask = birdman_game_format::external_controller::REQUIRED_OBSERVATIONS;
     let pilot_command_kind = match demand.pilot_position_command() {
         TailPilotPositionCommand::Hold => 0,
         TailPilotPositionCommand::Set(intent) => {
-            values[38] = intent.value();
-            mask |= 1 << 38;
+            values[18] = intent.value();
+            mask |= 1 << 18;
             1
         }
     };
-    values[39] = match mode {
+    values[19] = match mode {
         ControlMode::Manual | ControlMode::Assist => 0.0,
         ControlMode::Shared(a) => a.value(),
         ControlMode::Automatic => 1.0,

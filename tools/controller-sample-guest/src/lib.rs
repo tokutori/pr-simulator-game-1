@@ -1,11 +1,10 @@
-//! Cooperative ABI-1 guest using the production Rust controller and admission rules.
+//! Cooperative ABI-2 guest using the production Rust controller and admission rules.
 
 use birdman_game_core::{
     BodyVector, ControlMode, ControllerReference, FbwAuthority, PidConfig, PitchController,
     TailActuatorLimits, TailActuatorUpdate, TailAngleOfAttackGuard, TailControlObservation,
     TailControlProfile, TailControlUpdate, TailControllerState, TailIncidence,
-    TailIncidenceRequest, TailPilotIntent, TailRateTarget, UnitQuaternion, YawController,
-    advance_tail_control, flight_euler_angles,
+    TailIncidenceRequest, TailPilotIntent, TailRateTarget, YawController, advance_tail_control,
 };
 use birdman_game_format::external_controller::{
     ABI_VERSION, Admission, ControllerFrame, ExchangeKind, FrameHeader, InitPayload,
@@ -72,7 +71,7 @@ impl Session {
         )
         .map_err(|_| ())?;
         if init.flags & 1 != 0 {
-            // ABI 1 carries no onset slot; the onset stays at the midpoint
+            // ABI 2 carries no onset slot; the onset stays at the midpoint
             // of the trim-to-endpoint headroom, as before the parameter
             // was added to the core guard.
             profile = profile.with_angle_of_attack_guard(
@@ -124,20 +123,22 @@ impl Session {
                 self.next_sequence = self.next_sequence.checked_add(1).ok_or(())?;
                 let p = frame.evaluate_payload().map_err(|_| ())?;
                 let v = p.values;
-                let q = UnitQuaternion::try_new(v[3], v[4], v[5], v[6]).map_err(|_| ())?;
-                let (euler, regular) = flight_euler_angles(q);
+                // ABI 2 observation is the raw sensor frame shared
+                // with the analyzer division: gyro q/r, attitude
+                // pitch/heading and pitot airspeed. Roll, sink rate
+                // and angle of attack have no slot.
                 let candidate = advance_tail_control(
-                    TailIncidence::try_new(v[32], v[33]).map_err(|_| ())?,
+                    TailIncidence::try_new(v[12], v[13]).map_err(|_| ())?,
                     self.memory,
                     self.profile,
                     self.mode,
-                    TailPilotIntent::try_new(v[34], v[35]).map_err(|_| ())?,
-                    TailRateTarget::try_new(v[36], v[37]).map_err(|_| ())?,
+                    TailPilotIntent::try_new(v[14], v[15]).map_err(|_| ())?,
+                    TailRateTarget::try_new(v[16], v[17]).map_err(|_| ())?,
                     TailControlObservation {
-                        body_rate: BodyVector::try_new(v[7], v[8], v[9]).map_err(|_| ())?,
-                        euler_rad: regular.then_some(euler),
-                        airspeed_mps: v[22],
-                        datum_alpha_rad: (p.valid_mask & (1 << 25) != 0).then_some(v[25]),
+                        body_rate: BodyVector::try_new(0.0, v[3], v[10]).map_err(|_| ())?,
+                        euler_rad: Some([0.0, v[4], v[9]]),
+                        airspeed_mps: v[5],
+                        datum_alpha_rad: None,
                         true_state: None,
                     },
                     v[1],
@@ -407,15 +408,14 @@ mod tests {
         {
             let sequence = i as u64 + 1;
             let mut values = [0.0; 40];
-            values[0..4].copy_from_slice(&[time, 0.01, last_dt, 1.0]);
-            values[8] = 0.03;
-            values[9] = -0.02;
-            values[22] = 10.0;
-            values[25] = 0.1;
-            values[32] = actual.elevator_rad();
-            values[33] = actual.rudder_rad();
-            values[34..38].copy_from_slice(&[0.2, -0.1, 0.1, -0.05]);
-            values[39] = 0.5;
+            values[0..3].copy_from_slice(&[time, 0.01, last_dt]);
+            values[3] = 0.03;
+            values[5] = 10.0;
+            values[10] = -0.02;
+            values[12] = actual.elevator_rad();
+            values[13] = actual.rudder_rad();
+            values[14..18].copy_from_slice(&[0.2, -0.1, 0.1, -0.05]);
+            values[19] = 0.5;
             let session = guest.session.as_ref().unwrap();
             let before = session.memory;
             let expected = advance_tail_control(
@@ -429,7 +429,7 @@ mod tests {
                     body_rate: BodyVector::try_new(0.0, 0.03, -0.02).unwrap(),
                     euler_rad: Some([0.0; 3]),
                     airspeed_mps: 10.0,
-                    datum_alpha_rad: Some(0.1),
+                    datum_alpha_rad: None,
                     true_state: None,
                 },
                 0.01,
@@ -446,7 +446,7 @@ mod tests {
                     },
                     EvaluatePayload {
                         tick: i as u64,
-                        valid_mask: REQUIRED_OBSERVATIONS | (1 << 25),
+                        valid_mask: REQUIRED_OBSERVATIONS,
                         pilot_command_kind: 0,
                         values,
                     },
@@ -515,10 +515,12 @@ mod tests {
         }
         let before_failure = guest.session.as_ref().unwrap().memory;
         let mut values = [0.0; 40];
-        values[0..4].copy_from_slice(&[time, 0.01, last_dt, 2.0]);
-        values[22] = 10.0;
-        values[39] = 0.5;
-        // Finite wire values with a non-unit quaternion fail numerical admission.
+        values[0..3].copy_from_slice(&[time, 0.01, last_dt]);
+        values[12] = 4.0;
+        values[5] = 10.0;
+        values[19] = 0.5;
+        // A finite wire value outside the principal incidence range
+        // fails numerical admission in the guest.
         let failed = ControllerFrame::evaluate(
             FrameHeader {
                 kind: ExchangeKind::Evaluate,

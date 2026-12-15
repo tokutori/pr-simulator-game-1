@@ -184,14 +184,14 @@ Analysis用の発進台・湖岸・望遠camera点はOSMとAW3D30に基づく試
 ## 外部controller実行契約
 
 - 選択元: ControllerExecution slotは組込み設定JSONと独立し、Wasm原文（最大1 MiB）またはNative接続JSON（schema 1、最大64 KiB）を保持する。descriptorは原文SHA-256、設定原文、要求mode、ABI版、resource policyを封印し、記録のcore execution identityと照合する。
-- Wasm: imports 0、startなし、ABI 1と4 export（`memory`、`controller_abi_version() -> i32`、`controller_buffer() -> i32`、`controller_exchange(i32) -> i32`）を要求する。bufferはrequest 2048 Bとresponse 2048 Bの連続領域である。
+- Wasm: imports 0、startなし、ABI 2と4 export（`memory`、`controller_abi_version() -> i32`、`controller_buffer() -> i32`、`controller_exchange(i32) -> i32`）を要求する。bufferはrequest 2048 Bとresponse 2048 Bの連続領域である。
 - 実行上限: memory 2 MiB、table 4096要素、stack 256 KiB、呼出深度128。Init後のmemory/table拡張を拒否する。fuelはInit 2,000,000、Evaluate 200,000、Accepted 100,000、Finish 50,000とする。reference-typesはRust/LLVMの標準call_indirect encodingに対応し、host importを追加しない。
 - Native接続: SITLは実行program・arguments・識別名・version・期待binary SHA-256、HITLはserial port・正のbaud・hardware/firmware識別を保持する。serialの各frameにはCRC32C 4 Bを付け、stdioはABI frameだけを交換する。相関・期限・候補採用は共有ownerが認可する。
 
 | 交換 | request全長 | 成功response全長 | 内容 |
 | --- | ---: | ---: | --- |
 | Init | 648 B | 64 B | controller設定と実機体のtrim・hardware上限 |
-| Evaluate | 408 B | 80 B | 40個の観測値とvalid mask、最終水平・垂直尾翼要求角 |
+| Evaluate | 408 B | 80 B | センサー観測20 slot（残り20 slotは予約・0）とvalid mask、最終水平・垂直尾翼要求角 |
 | Accepted | 144 B | 64 B | 実採用時間、要求・構造制限・実角、阻害mask |
 | Finish | 160 B | 64 B | 終端時刻・実角・最初のfaultと採用sequence |
 

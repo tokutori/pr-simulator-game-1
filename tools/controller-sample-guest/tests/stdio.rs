@@ -35,8 +35,7 @@ fn one_process_exchanges_init_candidate_admission_and_finish_then_retires_at_eof
     init.values[65..71].copy_from_slice(&[-0.3, 0.3, -0.3, 0.3, 1.0, 1.0]);
     let mut values = [0.0; 40];
     values[1] = 0.01;
-    values[3] = 1.0;
-    values[22] = 10.0;
+    values[5] = 10.0;
     let requests = [
         ControllerFrame::init(header, init).unwrap(),
         ControllerFrame::evaluate(

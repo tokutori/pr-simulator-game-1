@@ -26,7 +26,10 @@ mod contact_shape;
 mod sensors;
 use contact_shape::TailTrialGeometry;
 pub use contact_shape::advance_tail_flight_tick_with_shape_provider;
-pub use sensors::{TailControllerSensors, observe_tail_controller};
+pub use sensors::{
+    SensorFrame, SensorObservationModel, SensorTruth, TailControllerSensors,
+    observe_tail_controller,
+};
 
 /// One immutable integer-tick state with exactly two held physical tail incidences.
 #[cfg_attr(verus_only, vstd::prelude::verus_verify)]

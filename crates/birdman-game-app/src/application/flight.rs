@@ -276,12 +276,15 @@ impl ApplicationSession {
                                             .map_err(FlightFrameError::Session);
                                     }
                                 };
+                                let mode = prepared.execution.requested_mode();
+                                let previous_seconds = controller.previous_accepted_seconds();
                                 let observation = super::controller::controller_observation(
                                     previous,
                                     sensors,
                                     demand,
-                                    prepared.execution.requested_mode(),
-                                    controller.previous_accepted_seconds(),
+                                    mode,
+                                    previous_seconds,
+                                    &mut prepared.sensor_model,
                                 );
                                 controller.evaluate(observation, demand, observed_ms)
                             };

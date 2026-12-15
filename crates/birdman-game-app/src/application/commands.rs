@@ -182,6 +182,9 @@ pub struct PreparedFlight {
     pub course_axis: CourseAxis,
     /// Resolved authority mode.
     pub execution: birdman_game_core::ControllerExecution,
+    /// Sensor observation model for the external controller,
+    /// seeded by the flight seed; builtin controllers do not read it.
+    pub(super) sensor_model: birdman_game_core::SensorObservationModel,
     contact_shape: AircraftContactBuffer,
     wind: birdman_game_core::WindField<'static>,
 }
@@ -350,6 +353,7 @@ pub(crate) fn prepare_flight(
         controller_fault: None,
         course_axis,
         execution,
+        sensor_model: birdman_game_core::SensorObservationModel::new(seed),
         contact_shape,
         wind,
     })
