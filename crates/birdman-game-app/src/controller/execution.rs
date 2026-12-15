@@ -1083,8 +1083,8 @@ fn init_payload(
     use birdman_game_format::controller::{
         PidDocument, PitchControllerDocument, YawControllerDocument,
     };
-    // ABI 1 init values carry only the PID cascade templates. The analyzer
-    // autopilot and heading-hold templates have no ABI 1 representation, so
+    // ABI 2 init values carry only the PID cascade templates. The analyzer
+    // autopilot and heading-hold templates have no ABI 2 representation, so
     // an external execution paired with them is rejected explicitly instead
     // of receiving a misrepresented rate template.
     if matches!(
@@ -1278,9 +1278,9 @@ mod guest_acceptance {
         {
             let sequence = index as u64 + 1;
             let mut values = [0.0; 40];
-            values[0..4].copy_from_slice(&[time, 0.01, 0.0, 1.0]);
-            values[22] = aircraft.trim().unwrap().conditions().airspeed_mps();
-            values[39] = 0.5;
+            values[0..3].copy_from_slice(&[time, 0.01, 0.0]);
+            values[5] = aircraft.trim().unwrap().conditions().airspeed_mps();
+            values[19] = 0.5;
             let reply = guest
                 .exchange(
                     &ControllerFrame::evaluate(
@@ -1363,8 +1363,12 @@ mod guest_acceptance {
             )
             .expect("production Finish fuel budget");
 
-        // At trim with neutral pilot demand, the pilot guard does not intervene.
-        // The cooperative guest must then produce the same physical flight as BuiltIn.
+        // ABI 2 delivers the raw sensor frame, never truth, so the
+        // cooperative guest cannot reproduce the BuiltIn flight, which
+        // observes the true state. The accepted external flight must
+        // instead terminate naturally, differ from the BuiltIn flight
+        // (proving the sensor model is in the path), and reproduce
+        // exactly on a repeat flight with the same seed.
         use crate::application::{
             ApplicationSession, BackendReadiness, PresentationObservation, SessionCommand,
         };
@@ -1416,10 +1420,27 @@ mod guest_acceptance {
         };
         let builtin = fly(false);
         let external = fly(true);
-        let reference = builtin.core_session().flight_record().unwrap();
+        let repeated = fly(true);
+        let builtin_record = builtin.core_session().flight_record().unwrap();
+        let reference = repeated.core_session().flight_record().unwrap();
         let actual = external.core_session().flight_record().unwrap();
         assert_eq!(actual.samples().len(), reference.samples().len());
         assert!(actual.samples().len() >= 20);
+        assert_eq!(
+            actual.finalization().unwrap().reason,
+            birdman_game_core::SessionEndReason::WaterContact
+        );
+        assert!(
+            actual.finalization().unwrap().terminal_fraction
+                != builtin_record.finalization().unwrap().terminal_fraction
+                || actual.samples().iter().zip(builtin_record.samples()).any(
+                    |(actual, builtin)| {
+                        actual.flight_state != builtin.flight_state
+                            || actual.controls.incidence != builtin.controls.incidence
+                    }
+                ),
+            "sensor observation must not reproduce the true-state BuiltIn flight"
+        );
         assert_eq!(
             actual.finalization().unwrap().reason,
             reference.finalization().unwrap().reason

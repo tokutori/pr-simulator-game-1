@@ -90,12 +90,12 @@ pub use tail_scenario::{
     TailFlightScenarioParameters,
 };
 pub use tail_simulation::{
-    TailAppliedControls, TailControlReport, TailControllerSensors, TailFlightTickConfig,
-    TailFlightTickError, TailFlightTickInput, TailFlightTickOutcome, TailFlightTickReport,
-    TailFlightTickState, TailPilotMotionAdmission, TailWaterContactMoment, TailWaterContactSample,
-    advance_tail_flight_tick, advance_tail_flight_tick_with_contact,
-    advance_tail_flight_tick_with_contact_report, advance_tail_flight_tick_with_shape_provider,
-    observe_tail_controller,
+    SensorFrame, SensorObservationModel, SensorTruth, TailAppliedControls, TailControlReport,
+    TailControllerSensors, TailFlightTickConfig, TailFlightTickError, TailFlightTickInput,
+    TailFlightTickOutcome, TailFlightTickReport, TailFlightTickState, TailPilotMotionAdmission,
+    TailWaterContactMoment, TailWaterContactSample, advance_tail_flight_tick,
+    advance_tail_flight_tick_with_contact, advance_tail_flight_tick_with_contact_report,
+    advance_tail_flight_tick_with_shape_provider, observe_tail_controller,
 };
 pub use wind_field::{WindError, WindField};
 

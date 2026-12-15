@@ -82,7 +82,8 @@ AnalyzerAutopilotはAnalyzerのelevator-autopilot（slew010、exp06-g0110）を�
 
 ## 外部controller
 
-- 入出力: Wasm・SITL・HITLは共有観測と設定を受け、水平・垂直尾翼の最終要求角を返す。hostは有限値を認可し、同じ物理stop/slewへ渡す。組込みのPID・mix・迎角/身体guardは外部出力へ重ねて適用しない。UIは外部制御時の迎角保護を「なし（外部制御）」と表示する。Initの要求mode符号はManual=0、Shared=1、Automatic=2、Assist=3とする。ABI 1の初期設定はPIDテンプレートだけを運ぶため、AnalyzerAutopilot・AnalyzerHeadingHold文書と外部実行の組合せは準備時に明示的に拒否する。
+- 入出力: Wasm・SITL・HITLは共有観測と設定を受け、水平・垂直尾翼の最終要求角を返す。hostは有限値を認可し、同じ物理stop/slewへ渡す。組込みのPID・mix・迎角/身体guardは外部出力へ重ねて適用しない。UIは外部制御時の迎角保護を「なし（外部制御）」と表示する。Initの要求mode符号はManual=0、Shared=1、Automatic=2、Assist=3とする。ABI 2の初期設定はPIDテンプレートだけを運ぶため、AnalyzerAutopilot・AnalyzerHeadingHold文書と外部実行の組合せは準備時に明示的に拒否する。
+- 観測: Evaluateは真値ではなく生センサー観測`SensorFrame`を渡す。これはanalyzer部門と共有する単一の観測契約であり、別系統の観測は作らない。ジャイロq/r、姿勢pitch・heading、ピトー対気速度、測距高度、向かい風推定入力、鉛直比力、レールエンコーダのパイロット位置、尾翼角エンコーダと操縦需要を含む。各channelはanalyzerの代表実センサー条件（stage 2）と同じバイアス・ノイズ・遅れ・欠落を持ち、バイアスは飛行seedから抽選する。frameは50 Hzで更新し、間は保持する。沈下率と迎角はセンサーが測らないためslotを持たず、推定は制御器側の仕事である。向かい風は測定ピトー速度と遅延GNSS対地速度から求め、風の真値は使わない。
 - 候補と履歴: Evaluateは未採用候補である。物理採用後のAcceptedに実時間と実hardwareを返し、協調sample guestが同じ区間だけ積分・D履歴をcommitする。0秒・取消ではguest履歴を保持する。任意の外部firmware内部をhostがrollbackする契約は置かない。
 - SITL: 応答待ちのtick予算を保持し、EvaluateとAcceptedは各要求の発行から5秒以内に応答を受理する。一時停止中も発行時の期限を保ち、期限超過をDeadlineMissedとして記録する。
 - 障害処理: Wasm/SITL faultは接続を有界に終了し、中立要求を共通hardwareへ渡して飛行を継続する。
