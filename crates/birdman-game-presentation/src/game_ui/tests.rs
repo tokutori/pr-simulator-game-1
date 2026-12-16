@@ -6296,7 +6296,7 @@ fn reference_curves_overlay_standard_panels_with_legend_and_expanded_axes() {
         gravity: birdman_game_core::Gravity::try_new(9.80665).unwrap(),
     });
 
-    let mut toggles = [false; 9];
+    let mut toggles = [false; birdman_game_app::application::ReferenceController::COUNT];
     toggles[ReferenceController::HandsOff {}.index()] = true;
     for (chart, own_series, reference_series) in [
         (GameUiAnalysisChart::Altitude, 1, 1),
@@ -6401,7 +6401,7 @@ fn reference_curves_overlay_standard_panels_with_legend_and_expanded_axes() {
     }
     // With every toggle off, no reference series is drawn.
     let state = GameUiState {
-        reference_toggles: [false; 9],
+        reference_toggles: [false; birdman_game_app::application::ReferenceController::COUNT],
         ..state
     };
     let view = game_ui_view(&state, &supplied).unwrap();

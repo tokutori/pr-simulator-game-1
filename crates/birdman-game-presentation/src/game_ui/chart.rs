@@ -760,7 +760,7 @@ fn reference_series_labels(kind: GameUiAnalysisChart) -> &'static [&'static str]
 /// Reference curve colours by controller, with one shade per overlaid
 /// series of a multi-series chart.
 fn reference_color(reference: ReferenceController, series_index: usize) -> &'static str {
-    const PALETTES: [[&str; 4]; 9] = [
+    const PALETTES: [[&str; 4]; ReferenceController::COUNT] = [
         ["#ff5d8f", "#ff8fab", "#ffb3c6", "#ff7096"],
         ["#ffd60a", "#ffe45e", "#fff3b0", "#ffc300"],
         ["#c77dff", "#e0aaff", "#9d4edd", "#b388ff"],
@@ -769,6 +769,7 @@ fn reference_color(reference: ReferenceController, series_index: usize) -> &'sta
         ["#f4845f", "#f7a072", "#f2cc8f", "#e76f51"],
         ["#ef476f", "#f78c6b", "#ffd166", "#d90429"],
         ["#80ed99", "#57cc99", "#38a3a5", "#22577a"],
+        ["#ff9e00", "#ffbf69", "#ffd60a", "#fb8500"],
         ["#f8f9fa", "#ced4da", "#adb5bd", "#dee2e6"],
     ];
     PALETTES[reference.index()][series_index % 4]

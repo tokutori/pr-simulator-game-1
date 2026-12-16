@@ -58,3 +58,8 @@ pub const AUTOPILOT_TURB212_CONTROLLER_JSON: &[u8] =
 /// (quiet1) for harsh environments.
 pub const AUTOPILOT_QUIET1_CONTROLLER_JSON: &[u8] =
     include_bytes!("../../../assets/controllers/autopilot-quiet1-v1.json");
+
+/// Original bundled analyzer survival-synthesis controller (turb231)
+/// for harsh environments, adapted to true-state observation.
+pub const AUTOPILOT_TURB231_CONTROLLER_JSON: &[u8] =
+    include_bytes!("../../../assets/controllers/autopilot-turb231-v1.json");

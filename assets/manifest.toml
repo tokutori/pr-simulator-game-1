@@ -261,6 +261,16 @@ attribution = "pr-simulator-game contributors"
 processing = "Quiet survival lineage for harsh environments; exponential-decay inner loop behind the turb protection package; heading gain restored to the established 0.6 because the built-in template observes true heading, where the analyzer soft hold was priced for sensor heading error; sensor fault detection of the analyzer wrapper is not part of the built-in true-state template"
 
 [[assets]]
+path = "assets/controllers/autopilot-turb231-v1.json"
+sha256 = "28e1e216b2ccf088bad456fe558820f32bfa628225ae8b8bb0be2faf6c7de49c"
+source = "Analyzer survival synthesis turb231-rud005-rtau05-hest1 parameters"
+source_version = "Controller document schema 1"
+license = "MIT"
+license_url = "../LICENSE"
+attribution = "pr-simulator-game contributors"
+processing = "Survival synthesis for harsh environments adapted to true-state observation: the transferable element is the fast MacCready estimate (tau 0.8 s) on the turb212 protection package; the heading-fusion estimator, the vertical-wind estimator and the soft heading hold price sensor heading error that the built-in template does not observe, so the heading gain stays at the established 0.6 and the sensor fault detection of the analyzer wrapper is not part of the built-in template; aircraft trim table resolved from the selected aircraft at preparation"
+
+[[assets]]
 path = "assets/controllers/default-rate-v1.json"
 sha256 = "8d5e2f5044d9c5948c31b414079475cf01c1134ad4b8070eedf9c443d327da4c"
 source = "Original two-axis rate controller settings"

@@ -73,7 +73,7 @@ pub enum ReferenceController {
 
 impl ReferenceController {
     /// Every reference in result-analysis presentation order.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Bundled {
             controller: BundledControllerKind::DefaultRate,
         },
@@ -98,8 +98,14 @@ impl ReferenceController {
         Self::Bundled {
             controller: BundledControllerKind::AutopilotQuiet1,
         },
+        Self::Bundled {
+            controller: BundledControllerKind::AutopilotTurb231,
+        },
         Self::HandsOff {},
     ];
+
+    /// Number of reference overlays, for toggle and cache arrays.
+    pub const COUNT: usize = Self::ALL.len();
 
     /// Shared presentation label naming this reference.
     pub const fn label(self) -> &'static str {
@@ -136,7 +142,10 @@ impl ReferenceController {
             Self::Bundled {
                 controller: BundledControllerKind::AutopilotQuiet1,
             } => 7,
-            Self::HandsOff {} => 8,
+            Self::Bundled {
+                controller: BundledControllerKind::AutopilotTurb231,
+            } => 8,
+            Self::HandsOff {} => 9,
         }
     }
 
@@ -285,7 +294,7 @@ pub struct ApplicationSession {
     display_settings: crate::display_settings::DisplaySettings,
     prepared: Option<PreparedFlight>,
     attract: Option<AttractMetadata>,
-    references: [Option<ReferenceCache>; 9],
+    references: [Option<ReferenceCache>; ReferenceController::COUNT],
     archived: Option<ArchiveMetadata>,
     record_source_id: Option<RecordSourceId>,
     flight_clock: crate::flight_clock::FlightFrameClock,
@@ -346,7 +355,7 @@ impl ApplicationSession {
             display_settings: crate::display_settings::DisplaySettings::default(),
             prepared: None,
             attract: None,
-            references: [const { None }; 9],
+            references: [const { None }; ReferenceController::COUNT],
             archived: None,
             record_source_id: Some(RecordSourceId(0)),
             flight_clock: crate::flight_clock::FlightFrameClock::default(),
@@ -421,7 +430,7 @@ impl ApplicationSession {
         self.refresh_controller_pair();
         self.prepared = None;
         self.attract = None;
-        self.references = [const { None }; 9];
+        self.references = [const { None }; ReferenceController::COUNT];
         Ok(())
     }
 
@@ -755,7 +764,7 @@ impl ApplicationSession {
                     self.seed,
                 )?;
                 self.prepared = None;
-                self.references = [const { None }; 9];
+                self.references = [const { None }; ReferenceController::COUNT];
                 return Ok(());
             }
         };
