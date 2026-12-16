@@ -46,6 +46,29 @@ pub struct AnalyzerAutopilotOuterLoop {
     pub speed_floor_mps: f64,
     /// Pitch-command reduction per m/s below the speed floor.
     pub speed_floor_gain_rad_per_mps: f64,
+    /// Pitch-command change per m/s^2 of filtered airspeed rate
+    /// (analyzer `ap-kdv`); zero disables the term.
+    pub speed_derivative_pitch_gain_rad_per_mps2: f64,
+    /// Airspeed-rate filter time constant in seconds.
+    pub speed_derivative_tau_seconds: f64,
+    /// Pitch-command change per m/s of energy-height-rate error
+    /// (analyzer `ap-energy-k`); zero disables the term.
+    pub energy_rate_gain_rad_per_mps: f64,
+    /// Commanded energy-height decay rate in m/s, positive downward.
+    pub energy_sink_command_mps: f64,
+    /// Energy-height-rate filter time constant in seconds.
+    pub energy_rate_tau_seconds: f64,
+    /// MacCready speed-to-fly gain: cruise-speed increase per m/s of
+    /// sustained excess energy decay (analyzer `ap-maccready-k`);
+    /// zero disables the term.
+    pub maccready_gain: f64,
+    /// Excess-decay averaging time constant in seconds.
+    pub maccready_tau_seconds: f64,
+    /// Cruise-speed increase cap in m/s.
+    pub maccready_cap_mps: f64,
+    /// Altitude band in metres over which the MacCready term fades in
+    /// above the flare neighbourhood.
+    pub maccready_fade_m: f64,
 }
 
 /// Inner attitude/rate loop parameters producing elevator incidence.
@@ -67,6 +90,16 @@ pub struct AnalyzerAutopilotInnerLoop {
     pub command_slew_rad_per_second: f64,
     /// Elevator demand clamp magnitude in radians, inside the structural stop.
     pub elevator_limit_rad: f64,
+    /// Slew ceiling in rad/s reached under a large pitch excursion
+    /// (analyzer `ap-slew-relax-max`); zero keeps the fixed slew.
+    pub slew_relax_max_rad_per_second: f64,
+    /// Extra pitch-attitude gain under a nose-down attitude error
+    /// (analyzer `ap-ktheta-nosedown`); zero disables the term.
+    pub nosedown_pitch_gain_extra: f64,
+    /// Restrict the nose-down extra gain to the launch window.
+    pub nosedown_launch_only: bool,
+    /// Launch-window fade duration in seconds.
+    pub launch_fade_seconds: f64,
 }
 
 /// Trim feedforward and trim-integral parameters.
@@ -83,6 +116,18 @@ pub struct AnalyzerAutopilotTrim {
     pub integral_altitude_margin_m: f64,
     /// Speed-error gate magnitude for trim integration in m/s.
     pub integral_speed_error_gate_mps: f64,
+    /// Disturbance-observer clamp magnitude in incidence radians
+    /// (analyzer `ap-dob-limit`); zero keeps the trim integral. When
+    /// positive, the same state is the disturbance estimate with the
+    /// wider clamp, faster rate and wider gates below, so a large
+    /// unknown centre-of-gravity offset is absorbed instead of
+    /// presenting as a permanent speed error.
+    pub disturbance_limit_rad: f64,
+    /// Disturbance-estimate rate per (m/s) per second of speed error.
+    pub disturbance_rate_rad_per_mps_second: f64,
+    /// Slew ceiling in rad/s reached as the disturbance estimate grows
+    /// past the trim-integral clamp.
+    pub disturbance_slew_max_rad_per_second: f64,
 }
 
 /// Flare schedule and flare phase-machine parameters.
@@ -107,6 +152,15 @@ pub struct AnalyzerAutopilotFlare {
     pub representative_sink_tau_seconds: f64,
     /// Sink-command ceiling in m/s.
     pub sink_command_max_mps: f64,
+    /// Hold the minimum filtered altitude as the flare-schedule
+    /// reference, so a balloon does not reopen the flare schedule
+    /// (analyzer monotone flare reference).
+    pub monotone_reference: bool,
+    /// Monotone-reference altitude filter time constant in seconds.
+    pub monotone_reference_tau_seconds: f64,
+    /// Pitch-command filter time constant inside the flare band in
+    /// seconds; zero keeps the outer-loop time constant throughout.
+    pub pitch_command_tau_seconds: f64,
 }
 
 /// Alpha-guard floor parameters of the analyzer autopilot.
@@ -117,6 +171,15 @@ pub struct AnalyzerAutopilotAlphaGuard {
     pub threshold_rad: f64,
     /// Elevator floor gain, incidence radians per radian beyond the threshold.
     pub floor_gain: f64,
+    /// Guard-floor cap in incidence radians (analyzer
+    /// `ap-guard-floor-cap`); zero keeps the elevator limit as the cap.
+    pub floor_cap_rad: f64,
+    /// Pitch floor in radians below which the guard fades out
+    /// (analyzer `ap-guard-pitch-floor`); -1 disables the fade.
+    pub pitch_floor_rad: f64,
+    /// Launch-window pitch floor in radians, blended to
+    /// `pitch_floor_rad` over the launch fade; -1 keeps one floor.
+    pub pitch_floor_launch_rad: f64,
 }
 
 /// Complete analyzer-autopilot parameter set, resolved from the controller
@@ -178,6 +241,26 @@ impl AnalyzerAutopilotParams {
             self.flare.sink_command_max_mps,
             self.alpha_guard.threshold_rad,
             self.alpha_guard.floor_gain,
+            self.outer.speed_derivative_pitch_gain_rad_per_mps2,
+            self.outer.speed_derivative_tau_seconds,
+            self.outer.energy_rate_gain_rad_per_mps,
+            self.outer.energy_sink_command_mps,
+            self.outer.energy_rate_tau_seconds,
+            self.outer.maccready_gain,
+            self.outer.maccready_tau_seconds,
+            self.outer.maccready_cap_mps,
+            self.outer.maccready_fade_m,
+            self.inner.slew_relax_max_rad_per_second,
+            self.inner.nosedown_pitch_gain_extra,
+            self.inner.launch_fade_seconds,
+            self.trim.disturbance_limit_rad,
+            self.trim.disturbance_rate_rad_per_mps_second,
+            self.trim.disturbance_slew_max_rad_per_second,
+            self.flare.monotone_reference_tau_seconds,
+            self.flare.pitch_command_tau_seconds,
+            self.alpha_guard.floor_cap_rad,
+            self.alpha_guard.pitch_floor_rad,
+            self.alpha_guard.pitch_floor_launch_rad,
         ];
         if !values.into_iter().all(f64::is_finite) {
             return Err(TailControlError::NonFinite);
@@ -199,6 +282,17 @@ impl AnalyzerAutopilotParams {
             self.flare.floor_altitude_m,
             self.flare.reentry_hysteresis_m,
             self.alpha_guard.floor_gain,
+            self.outer.energy_rate_gain_rad_per_mps,
+            self.outer.energy_sink_command_mps,
+            self.outer.maccready_gain,
+            self.outer.maccready_cap_mps,
+            self.inner.slew_relax_max_rad_per_second,
+            self.inner.nosedown_pitch_gain_extra,
+            self.trim.disturbance_limit_rad,
+            self.trim.disturbance_rate_rad_per_mps_second,
+            self.trim.disturbance_slew_max_rad_per_second,
+            self.flare.pitch_command_tau_seconds,
+            self.alpha_guard.floor_cap_rad,
         ];
         let positive = [
             self.schedule.target_speed_mps,
@@ -215,6 +309,12 @@ impl AnalyzerAutopilotParams {
             self.flare.entry_band_m,
             self.flare.representative_sink_tau_seconds,
             self.flare.sink_command_max_mps,
+            self.outer.speed_derivative_tau_seconds,
+            self.outer.energy_rate_tau_seconds,
+            self.outer.maccready_tau_seconds,
+            self.outer.maccready_fade_m,
+            self.inner.launch_fade_seconds,
+            self.flare.monotone_reference_tau_seconds,
         ];
         if nonnegative.into_iter().any(|value| value < 0.0)
             || positive.into_iter().any(|value| value <= 0.0)
@@ -224,6 +324,11 @@ impl AnalyzerAutopilotParams {
             || self.inner.elevator_limit_rad > core::f64::consts::PI
             || self.flare.contact_altitude_m < 0.0
             || self.flare.contact_altitude_m >= self.flare.start_altitude_m
+            || self.alpha_guard.floor_cap_rad > self.inner.elevator_limit_rad
+            || self.trim.disturbance_limit_rad > self.inner.elevator_limit_rad
+            || !(-1.0..=core::f64::consts::FRAC_PI_2).contains(&self.alpha_guard.pitch_floor_rad)
+            || !(-1.0..=core::f64::consts::FRAC_PI_2)
+                .contains(&self.alpha_guard.pitch_floor_launch_rad)
         {
             return Err(TailControlError::InvalidController);
         }
@@ -266,18 +371,27 @@ pub struct AnalyzerHeadingHoldParams {
     pub yaw_rate_gain: f64,
     /// Rudder demand clamp magnitude in radians.
     pub rudder_limit_rad: f64,
+    /// Rudder-demand low-pass time constant in seconds (analyzer
+    /// `ap-rudder-tau`); zero passes the demand through.
+    pub rudder_tau_seconds: f64,
 }
 
 impl AnalyzerHeadingHoldParams {
     pub(super) fn validate(self) -> Result<(), TailControlError> {
-        if ![self.heading_gain, self.yaw_rate_gain, self.rudder_limit_rad]
-            .into_iter()
-            .all(f64::is_finite)
+        if ![
+            self.heading_gain,
+            self.yaw_rate_gain,
+            self.rudder_limit_rad,
+            self.rudder_tau_seconds,
+        ]
+        .into_iter()
+        .all(f64::is_finite)
         {
             return Err(TailControlError::NonFinite);
         }
         if self.heading_gain < 0.0
             || self.yaw_rate_gain < 0.0
+            || self.rudder_tau_seconds < 0.0
             || self.rudder_limit_rad <= 0.0
             || self.rudder_limit_rad > core::f64::consts::PI
         {
@@ -416,6 +530,14 @@ pub struct AnalyzerAutopilotMemory {
     elevator_saturated_low: bool,
     previous_pitch_command_rad: Option<f64>,
     pitch_command_rate_rad_per_second: f64,
+    elapsed_seconds: f64,
+    filtered_altitude_m: Option<f64>,
+    flare_reference_altitude_m: Option<f64>,
+    previous_airspeed_mps: Option<f64>,
+    airspeed_rate_mps2: f64,
+    previous_energy_height_m: Option<f64>,
+    energy_rate_mps: f64,
+    maccready_excess_mps: f64,
 }
 
 impl Default for AnalyzerAutopilotMemory {
@@ -437,6 +559,14 @@ impl AnalyzerAutopilotMemory {
         elevator_saturated_low: false,
         previous_pitch_command_rad: None,
         pitch_command_rate_rad_per_second: 0.0,
+        elapsed_seconds: 0.0,
+        filtered_altitude_m: None,
+        flare_reference_altitude_m: None,
+        previous_airspeed_mps: None,
+        airspeed_rate_mps2: 0.0,
+        previous_energy_height_m: None,
+        energy_rate_mps: 0.0,
+        maccready_excess_mps: 0.0,
     };
 
     /// Previous elevator command held by the internal command slew limit.
@@ -537,7 +667,37 @@ pub(super) fn evaluate_analyzer_autopilot(
     dt_seconds: f64,
 ) -> (f64, AnalyzerAutopilotMemory) {
     let mut next = memory;
-    let scheduled_speed = params.commanded_speed_mps(input.altitude_m, input.headwind_mps);
+    // Monotone flare reference (optional): low-pass the altitude so a
+    // spike does not latch the reference, then hold its minimum-so-far
+    // inside the flare band as the schedule reference altitude.
+    let filtered_altitude = next.filtered_altitude_m.get_or_insert(input.altitude_m);
+    *filtered_altitude += dt_seconds / (params.flare.monotone_reference_tau_seconds + dt_seconds)
+        * (input.altitude_m - *filtered_altitude);
+    let filtered_altitude_m = *filtered_altitude;
+    let schedule_altitude_m = if params.flare.monotone_reference
+        && input.altitude_m < params.flare.start_altitude_m + params.flare.entry_band_m
+    {
+        let reference = next
+            .flare_reference_altitude_m
+            .get_or_insert(filtered_altitude_m);
+        *reference = reference.min(filtered_altitude_m);
+        *reference
+    } else {
+        input.altitude_m
+    };
+    let mut scheduled_speed = params.commanded_speed_mps(schedule_altitude_m, input.headwind_mps);
+    // MacCready speed-to-fly: sustained excess energy decay (downdraft)
+    // raises the cruise command, faded in above the flare
+    // neighbourhood so speeding up low does not dive the remaining
+    // height away. The flare schedule is untouched.
+    if params.outer.maccready_gain > 0.0 && schedule_altitude_m >= params.flare.start_altitude_m {
+        let weight = ((schedule_altitude_m - (params.flare.start_altitude_m + 2.0))
+            / params.outer.maccready_fade_m)
+            .clamp(0.0, 1.0);
+        scheduled_speed += weight
+            * (params.outer.maccready_gain * next.maccready_excess_mps.clamp(0.0, 2.0))
+                .min(params.outer.maccready_cap_mps);
+    }
     let tau_seconds = if input.altitude_m >= params.flare.start_altitude_m {
         params.schedule.commanded_speed_tau_seconds
     } else {
@@ -550,12 +710,42 @@ pub(super) fn evaluate_analyzer_autopilot(
     let commanded_speed = *ramped;
     let (trim_pilot_position_m, trim_pitch_rad) = trim_table.trim_at(commanded_speed);
     let speed_error = commanded_speed - input.airspeed_mps;
+    // Filtered airspeed rate for derivative damping; the filter keeps
+    // observation steps out of the pitch command.
+    if let Some(previous) = next.previous_airspeed_mps {
+        let raw_rate = (input.airspeed_mps - previous) / dt_seconds;
+        next.airspeed_rate_mps2 += dt_seconds
+            / (params.outer.speed_derivative_tau_seconds + dt_seconds)
+            * (raw_rate - next.airspeed_rate_mps2);
+    }
+    next.previous_airspeed_mps = Some(input.airspeed_mps);
+    // Energy-height rate, filtered, and its slow excess-decay estimate
+    // for speed-to-fly. The excess estimate freezes outside the cruise
+    // band so the flare's own energy decay does not feed it.
+    let energy_height_m =
+        input.altitude_m + input.airspeed_mps * input.airspeed_mps / (2.0 * 9.80665);
+    if let Some(previous) = next.previous_energy_height_m {
+        let raw_rate = (energy_height_m - previous) / dt_seconds;
+        next.energy_rate_mps += dt_seconds / (params.outer.energy_rate_tau_seconds + dt_seconds)
+            * (raw_rate - next.energy_rate_mps);
+    } else {
+        next.energy_rate_mps = -params.outer.energy_sink_command_mps;
+    }
+    next.previous_energy_height_m = Some(energy_height_m);
+    if input.altitude_m > params.flare.start_altitude_m + 1.0 && next.elapsed_seconds > 2.0 {
+        let excess = -next.energy_rate_mps - params.outer.energy_sink_command_mps;
+        next.maccready_excess_mps += dt_seconds / (params.outer.maccready_tau_seconds + dt_seconds)
+            * (excess - next.maccready_excess_mps);
+    }
 
     next.update_flare(params.flare, input.altitude_m, input.sink_mps, dt_seconds);
     let in_flare = next.in_flare();
 
-    let mut pitch_command_raw =
-        trim_pitch_rad - params.outer.speed_pitch_gain_rad_per_mps * speed_error;
+    let mut pitch_command_raw = trim_pitch_rad
+        - params.outer.speed_pitch_gain_rad_per_mps * speed_error
+        + params.outer.speed_derivative_pitch_gain_rad_per_mps2 * next.airspeed_rate_mps2
+        - params.outer.energy_rate_gain_rad_per_mps
+            * (next.energy_rate_mps + params.outer.energy_sink_command_mps);
     if in_flare {
         let mut sink_command_mps = (params.flare.sink_rate_gain_per_second
             * (input.altitude_m - params.flare.floor_altitude_m))
@@ -580,8 +770,20 @@ pub(super) fn evaluate_analyzer_autopilot(
         params.outer.pitch_command_bounds_rad[0],
         params.outer.pitch_command_bounds_rad[1],
     );
+    let pitch_command_tau_seconds = if params.flare.pitch_command_tau_seconds > 0.0 {
+        let entry = ((params.flare.start_altitude_m + params.flare.entry_band_m
+            - input.altitude_m)
+            / params.flare.entry_band_m)
+            .clamp(0.0, 1.0);
+        let weight = entry * entry * (3.0 - 2.0 * entry);
+        params.outer.pitch_command_tau_seconds
+            + weight
+                * (params.flare.pitch_command_tau_seconds - params.outer.pitch_command_tau_seconds)
+    } else {
+        params.outer.pitch_command_tau_seconds
+    };
     let pitch_command = next.pitch_command_rad.get_or_insert(pitch_command_raw);
-    *pitch_command += dt_seconds / (params.outer.pitch_command_tau_seconds + dt_seconds)
+    *pitch_command += dt_seconds / (pitch_command_tau_seconds + dt_seconds)
         * (pitch_command_raw - *pitch_command);
     let pitch_command = *pitch_command;
     if let Some(previous) = next.previous_pitch_command_rad {
@@ -592,15 +794,37 @@ pub(super) fn evaluate_analyzer_autopilot(
     }
     next.previous_pitch_command_rad = Some(pitch_command);
 
-    let cruise_band =
-        input.altitude_m > params.flare.start_altitude_m + params.trim.integral_altitude_margin_m;
-    if cruise_band && speed_error.abs() < params.trim.integral_speed_error_gate_mps {
-        let candidate = next.trim_integral_rad
-            + params.trim.integral_rad_per_mps_second * speed_error * dt_seconds;
-        let clamped = candidate.clamp(
-            -params.trim.integral_limit_rad,
-            params.trim.integral_limit_rad,
-        );
+    // With the disturbance observer enabled the trim-integral state is
+    // the disturbance estimate: wider clamp, faster rate, wider error
+    // gate and integration down to the flare band edge, because a
+    // large unknown centre-of-gravity offset presents as a large
+    // speed error that the established gates would refuse to learn from.
+    let disturbance = params.trim.disturbance_limit_rad > 0.0;
+    let cruise_band = input.altitude_m
+        > params.flare.start_altitude_m
+            + if disturbance {
+                0.0
+            } else {
+                params.trim.integral_altitude_margin_m
+            };
+    let error_gate_mps = if disturbance {
+        3.0
+    } else {
+        params.trim.integral_speed_error_gate_mps
+    };
+    if cruise_band && speed_error.abs() < error_gate_mps {
+        let rate = if disturbance {
+            params.trim.disturbance_rate_rad_per_mps_second
+        } else {
+            params.trim.integral_rad_per_mps_second
+        };
+        let limit = if disturbance {
+            params.trim.disturbance_limit_rad
+        } else {
+            params.trim.integral_limit_rad
+        };
+        let candidate = next.trim_integral_rad + rate * speed_error * dt_seconds;
+        let clamped = candidate.clamp(-limit, limit);
         let output_saturated = (memory.elevator_saturated_high && speed_error > 0.0)
             || (memory.elevator_saturated_low && speed_error < 0.0);
         if !output_saturated
@@ -622,8 +846,22 @@ pub(super) fn evaluate_analyzer_autopilot(
             - params.inner.exp_decay_lambda_per_second * error_rad;
         params.inner.pitch_rate_gain * (input.pitch_rate_rad_per_second - desired_rate)
     } else {
-        params.inner.pitch_gain * (input.pitch_rad - pitch_command)
-            + params.inner.pitch_rate_gain * input.pitch_rate_rad_per_second
+        let error_rad = input.pitch_rad - pitch_command;
+        let mut pitch_gain = params.inner.pitch_gain;
+        if params.inner.nosedown_pitch_gain_extra > 0.0 && error_rad < -0.02 {
+            let fraction = ((-error_rad - 0.02) / 0.06).clamp(0.0, 1.0);
+            let gate = if params.inner.nosedown_launch_only {
+                launch_weight(next.elapsed_seconds, params.inner.launch_fade_seconds)
+            } else {
+                1.0
+            };
+            pitch_gain += gate
+                * fraction
+                * fraction
+                * (3.0 - 2.0 * fraction)
+                * params.inner.nosedown_pitch_gain_extra;
+        }
+        pitch_gain * error_rad + params.inner.pitch_rate_gain * input.pitch_rate_rad_per_second
     };
     let mut elevator_rad = feedforward_rad + next.trim_integral_rad + inner_rad;
 
@@ -633,12 +871,32 @@ pub(super) fn evaluate_analyzer_autopilot(
         );
         input.pitch_rad - libm::atan2(-input.sink_mps, horizontal.max(1.0))
     });
-    let guard_floor_rad = if alpha_rad > params.alpha_guard.threshold_rad {
+    let mut guard_floor_rad = if alpha_rad > params.alpha_guard.threshold_rad {
         (params.alpha_guard.floor_gain * (alpha_rad - params.alpha_guard.threshold_rad))
             .min(params.inner.elevator_limit_rad)
     } else {
         -params.inner.elevator_limit_rad
     };
+    if params.alpha_guard.floor_cap_rad > 0.0 {
+        guard_floor_rad = guard_floor_rad.min(params.alpha_guard.floor_cap_rad);
+    }
+    let pitch_floor_rad = if params.alpha_guard.pitch_floor_launch_rad > -0.99 {
+        let weight = launch_weight(next.elapsed_seconds, params.inner.launch_fade_seconds);
+        params.alpha_guard.pitch_floor_rad
+            + weight
+                * (params.alpha_guard.pitch_floor_launch_rad - params.alpha_guard.pitch_floor_rad)
+    } else {
+        params.alpha_guard.pitch_floor_rad
+    };
+    if pitch_floor_rad > -0.99 {
+        // Fade the guard out as the nose drops through the pitch floor:
+        // attitude already unloads the wing there, and the guard would
+        // only steepen the dive that holds the alpha estimate high.
+        let weight = ((input.pitch_rad - pitch_floor_rad) / 0.05).clamp(0.0, 1.0);
+        let weight = weight * weight * (3.0 - 2.0 * weight);
+        guard_floor_rad = -params.inner.elevator_limit_rad
+            + weight * (guard_floor_rad + params.inner.elevator_limit_rad);
+    }
     elevator_rad = elevator_rad.max(guard_floor_rad);
     next.elevator_saturated_high = elevator_rad >= params.inner.elevator_limit_rad;
     next.elevator_saturated_low = elevator_rad <= -params.inner.elevator_limit_rad;
@@ -646,11 +904,43 @@ pub(super) fn evaluate_analyzer_autopilot(
         -params.inner.elevator_limit_rad,
         params.inner.elevator_limit_rad,
     );
-    let max_step = params.inner.command_slew_rad_per_second * dt_seconds;
+    // Slew relaxation: a large disturbance estimate means the nominal
+    // model is wrong and attitude authority comes before quietness; a
+    // large pitch excursion likewise relaxes the slew toward its
+    // ceiling. Both relaxations are smoothsteps of their measure.
+    let mut slew_rad_per_second = if disturbance {
+        let excess = ((next.trim_integral_rad.abs() - params.trim.integral_limit_rad) / 0.06)
+            .clamp(0.0, 1.0);
+        let weight = excess * excess * (3.0 - 2.0 * excess);
+        params.inner.command_slew_rad_per_second
+            + weight
+                * (params.trim.disturbance_slew_max_rad_per_second
+                    - params.inner.command_slew_rad_per_second)
+                    .max(0.0)
+    } else {
+        params.inner.command_slew_rad_per_second
+    };
+    if params.inner.slew_relax_max_rad_per_second > slew_rad_per_second {
+        let excursion = (input.pitch_rate_rad_per_second.abs() / 0.10)
+            .max((input.pitch_rad - pitch_command).abs() / 0.08);
+        let excess = (excursion - 1.0).clamp(0.0, 1.0);
+        let weight = excess * excess * (3.0 - 2.0 * excess);
+        slew_rad_per_second +=
+            weight * (params.inner.slew_relax_max_rad_per_second - slew_rad_per_second);
+    }
+    let max_step = slew_rad_per_second * dt_seconds;
     elevator_rad = memory.previous_elevator_rad
         + (elevator_rad - memory.previous_elevator_rad).clamp(-max_step, max_step);
     next.previous_elevator_rad = elevator_rad;
+    next.elapsed_seconds += dt_seconds;
     (elevator_rad, next)
+}
+
+/// Launch scheduling weight: 1 for the first 40% of the fade duration,
+/// smoothstep to 0 at the end (analyzer launch window).
+fn launch_weight(elapsed_seconds: f64, fade_seconds: f64) -> f64 {
+    let fraction = ((elapsed_seconds - 0.4 * fade_seconds) / (0.6 * fade_seconds)).clamp(0.0, 1.0);
+    1.0 - fraction * fraction * (3.0 - 2.0 * fraction)
 }
 
 #[cfg(test)]
@@ -674,6 +964,15 @@ mod tests {
                 pitch_command_bounds_rad: [-0.12, 0.16],
                 speed_floor_mps: 8.2,
                 speed_floor_gain_rad_per_mps: 0.06,
+                speed_derivative_pitch_gain_rad_per_mps2: 0.0,
+                speed_derivative_tau_seconds: 0.3,
+                energy_rate_gain_rad_per_mps: 0.0,
+                energy_sink_command_mps: 0.25,
+                energy_rate_tau_seconds: 0.5,
+                maccready_gain: 0.0,
+                maccready_tau_seconds: 2.5,
+                maccready_cap_mps: 1.5,
+                maccready_fade_m: 4.0,
             },
             inner: AnalyzerAutopilotInnerLoop {
                 pitch_gain: 0.70,
@@ -683,6 +982,10 @@ mod tests {
                 pitch_command_rate_tau_seconds: 0.15,
                 command_slew_rad_per_second: 0.10,
                 elevator_limit_rad: 0.19,
+                slew_relax_max_rad_per_second: 0.0,
+                nosedown_pitch_gain_extra: 0.0,
+                nosedown_launch_only: false,
+                launch_fade_seconds: 8.0,
             },
             trim: AnalyzerAutopilotTrim {
                 feedforward_rad_per_m: 0.55,
@@ -690,6 +993,9 @@ mod tests {
                 integral_limit_rad: 0.04,
                 integral_altitude_margin_m: 1.0,
                 integral_speed_error_gate_mps: 1.5,
+                disturbance_limit_rad: 0.0,
+                disturbance_rate_rad_per_mps_second: 0.012,
+                disturbance_slew_max_rad_per_second: 0.35,
             },
             flare: AnalyzerAutopilotFlare {
                 speed_mps: 7.15,
@@ -701,10 +1007,16 @@ mod tests {
                 reentry_hysteresis_m: 0.75,
                 representative_sink_tau_seconds: 0.4,
                 sink_command_max_mps: 0.35,
+                monotone_reference: false,
+                monotone_reference_tau_seconds: 0.3,
+                pitch_command_tau_seconds: 0.0,
             },
             alpha_guard: AnalyzerAutopilotAlphaGuard {
                 threshold_rad: 0.115,
                 floor_gain: 6.0,
+                floor_cap_rad: 0.0,
+                pitch_floor_rad: -1.0,
+                pitch_floor_launch_rad: -1.0,
             },
         }
     }
@@ -848,5 +1160,162 @@ mod tests {
             (elevator - expected).abs() < 1.0e-9,
             "elevator {elevator}, expected {expected}"
         );
+    }
+    #[test]
+    fn disturbance_observer_learns_beyond_the_trim_integral_clamp() {
+        // Sustained speed error in the cruise band: the established
+        // trim integral saturates at 0.04 rad, while the disturbance
+        // estimate keeps learning toward its 0.14 rad clamp. This is
+        // the absorption an unknown centre-of-gravity offset needs.
+        let run = |disturbance_limit_rad: f64| {
+            let mut params = slew010_params();
+            params.trim.disturbance_limit_rad = disturbance_limit_rad;
+            let mut memory = AnalyzerAutopilotMemory::INITIAL;
+            let mut input = cruise_input(0.0);
+            input.airspeed_mps = 8.2;
+            for _ in 0..6000 {
+                let (_, next) =
+                    evaluate_analyzer_autopilot(params, trim_table(), memory, input, 0.01);
+                memory = next;
+            }
+            memory.trim_integral_rad
+        };
+        assert!(run(0.0) > 0.039 && run(0.0) <= 0.04, "{}", run(0.0));
+        assert!(run(0.14) > 0.10, "{}", run(0.14));
+    }
+
+    #[test]
+    fn guard_floor_cap_and_pitch_floor_fade_bound_the_guard() {
+        let mut params = slew010_params();
+        params.inner.command_slew_rad_per_second = 100.0;
+        params.alpha_guard.floor_cap_rad = 0.03;
+        params.alpha_guard.pitch_floor_rad = -0.14;
+        let mut input = cruise_input(0.0);
+        input.alpha_rad = Some(0.30);
+        // Nose level: the guard floor is capped at 0.03 rad instead of
+        // demanding the full elevator limit.
+        let (elevator, _) = evaluate_analyzer_autopilot(
+            params,
+            trim_table(),
+            AnalyzerAutopilotMemory::INITIAL,
+            input,
+            0.01,
+        );
+        assert!(elevator < 0.10, "{elevator}");
+        // Nose well below the pitch floor: the guard has faded out, so
+        // the same alpha no longer raises the elevator demand.
+        input.pitch_rad = -0.30;
+        let (faded, _) = evaluate_analyzer_autopilot(
+            params,
+            trim_table(),
+            AnalyzerAutopilotMemory::INITIAL,
+            input,
+            0.01,
+        );
+        assert!(faded < elevator, "faded {faded}, capped {elevator}");
+    }
+
+    #[test]
+    fn excursion_relaxes_the_command_slew() {
+        let mut params = slew010_params();
+        params.inner.slew_relax_max_rad_per_second = 0.3;
+        let mut input = cruise_input(0.0);
+        input.pitch_rad = 0.5;
+        input.pitch_rate_rad_per_second = 0.3;
+        let (elevator, _) = evaluate_analyzer_autopilot(
+            params,
+            trim_table(),
+            AnalyzerAutopilotMemory::INITIAL,
+            input,
+            0.01,
+        );
+        // Fixed slew would allow 0.001 rad in one tick; the excursion
+        // relaxation allows up to the 0.3 rad/s ceiling.
+        assert!(elevator > 0.0015, "{elevator}");
+        assert!(elevator <= 0.003 + 1.0e-12, "{elevator}");
+    }
+
+    #[test]
+    fn nosedown_extra_gain_stiffens_only_the_nose_down_error() {
+        let mut params = slew010_params();
+        params.inner.command_slew_rad_per_second = 100.0;
+        params.inner.nosedown_pitch_gain_extra = 0.45;
+        let evaluate = |pitch_rad: f64| {
+            let mut input = cruise_input(0.0);
+            input.pitch_rad = pitch_rad;
+            evaluate_analyzer_autopilot(
+                params,
+                trim_table(),
+                AnalyzerAutopilotMemory::INITIAL,
+                input,
+                0.01,
+            )
+            .0
+        };
+        let baseline = |pitch_rad: f64| {
+            let mut plain = slew010_params();
+            plain.inner.command_slew_rad_per_second = 100.0;
+            let mut input = cruise_input(0.0);
+            input.pitch_rad = pitch_rad;
+            evaluate_analyzer_autopilot(
+                plain,
+                trim_table(),
+                AnalyzerAutopilotMemory::INITIAL,
+                input,
+                0.01,
+            )
+            .0
+        };
+        // Pitch command starts near the trim pitch (about 0.10 rad).
+        assert!(evaluate(-0.10) < baseline(-0.10) - 0.01);
+        assert!((evaluate(0.30) - baseline(0.30)).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn maccready_and_energy_terms_raise_the_cruise_command_in_sink() {
+        // Sustained excess energy decay at cruise altitude raises the
+        // commanded speed, visible as a larger speed error and hence a
+        // lower pitch command than the plain law after settling.
+        let run = |maccready_gain: f64, energy_rate_gain: f64| {
+            let mut params = slew010_params();
+            params.inner.command_slew_rad_per_second = 100.0;
+            params.outer.maccready_gain = maccready_gain;
+            params.outer.energy_rate_gain_rad_per_mps = energy_rate_gain;
+            let mut memory = AnalyzerAutopilotMemory::INITIAL;
+            let mut input = cruise_input(0.0);
+            let mut elevator = 0.0;
+            for step in 0..2000 {
+                input.altitude_m = 10.0 - 0.005 * f64::from(step);
+                input.sink_mps = 0.5;
+                let (value, next) =
+                    evaluate_analyzer_autopilot(params, trim_table(), memory, input, 0.01);
+                elevator = value;
+                memory = next;
+            }
+            (elevator, memory.maccready_excess_mps)
+        };
+        let (_, excess) = run(2.0, 0.0);
+        assert!(excess > 0.05, "{excess}");
+        let (plain, _) = run(0.0, 0.0);
+        let (energy, _) = run(0.0, 0.04);
+        assert!(energy != plain, "energy {energy}, plain {plain}");
+    }
+
+    #[test]
+    fn monotone_flare_reference_holds_the_minimum_altitude() {
+        let mut params = slew010_params();
+        params.flare.monotone_reference = true;
+        let mut memory = AnalyzerAutopilotMemory::INITIAL;
+        for altitude_m in [3.4, 3.2, 3.0, 3.3, 3.6] {
+            let mut input = cruise_input(0.0);
+            input.altitude_m = altitude_m;
+            for _ in 0..200 {
+                let (_, next) =
+                    evaluate_analyzer_autopilot(params, trim_table(), memory, input, 0.01);
+                memory = next;
+            }
+        }
+        let reference = memory.flare_reference_altitude_m.unwrap();
+        assert!(reference < 3.1, "{reference}");
     }
 }

@@ -598,12 +598,7 @@ impl ApplicationAuthority {
                     Some(birdman_game_format::controller::BundledControllerKind::DefaultRate) => {
                         "既定の制御設定（rate）"
                     }
-                    Some(
-                        birdman_game_format::controller::BundledControllerKind::AutopilotSlew010,
-                    ) => "オートパイロット slew010",
-                    Some(
-                        birdman_game_format::controller::BundledControllerKind::AutopilotExp06G0110,
-                    ) => "オートパイロット exp06-g0110",
+                    Some(kind) => kind.label(),
                     None => selected.document().controller_id.as_str(),
                 })
                 .unwrap_or("制御設定を準備できない"),

@@ -211,6 +211,56 @@ attribution = "pr-simulator-game contributors"
 processing = "Cascade autopilot with exponential-decay inner loop lambda 0.6 /s and alpha-guard threshold 0.110 rad; aircraft trim table resolved from the selected aircraft at preparation"
 
 [[assets]]
+path = "assets/controllers/autopilot-guardkq-cruise87-v1.json"
+sha256 = "8f9062c38ac736b2b5012ed6226466679b8f4b13c918a514524ab559a9fc7504"
+source = "Analyzer elevator-autopilot-slew015-guardkq-cruise87 parameters"
+source_version = "Controller document schema 1"
+license = "MIT"
+license_url = "../LICENSE"
+attribution = "pr-simulator-game contributors"
+processing = "Distance lineage premised on a correctly placed centre of gravity; cruise 8.7 m/s, capped/fading alpha guard, MacCready speed-to-fly; aircraft trim table resolved from the selected aircraft at preparation"
+
+[[assets]]
+path = "assets/controllers/autopilot-cruise87-slew009-flare05-v1.json"
+sha256 = "1cb093486429520541bccb10186caa729d47da36c094d90f6a46a2461015916f"
+source = "Analyzer elevator-autopilot-cruise87-slew009-flare05-kt08-kdv001 parameters"
+source_version = "Controller document schema 1"
+license = "MIT"
+license_url = "../LICENSE"
+attribution = "pr-simulator-game contributors"
+processing = "Quiet lineage premised on a correctly placed centre of gravity; cruise 8.7 m/s, monotone flare reference, speed-derivative damping; aircraft trim table resolved from the selected aircraft at preparation"
+
+[[assets]]
+path = "assets/controllers/autopilot-dob-v1.json"
+sha256 = "8cfb6aa137df770e69f54387772e9b50d80a74d423d30bfc6a734ad7112506db"
+source = "Analyzer elevator-autopilot-dob parameters"
+source_version = "Controller document schema 1"
+license = "MIT"
+license_url = "../LICENSE"
+attribution = "pr-simulator-game contributors"
+processing = "Disturbance-observer trim state with 0.14 rad clamp absorbing an unknown composite centre-of-gravity offset; aircraft trim table resolved from the selected aircraft at preparation"
+
+[[assets]]
+path = "assets/controllers/autopilot-turb212-v1.json"
+sha256 = "bb0625ac69b8fc08aa0dc6913a142881d60e0b8db50f70e1da661e99a4efe3ee"
+source = "Analyzer survival turb212-rud005-rtau05 parameters"
+source_version = "Controller document schema 1"
+license = "MIT"
+license_url = "../LICENSE"
+attribution = "pr-simulator-game contributors"
+processing = "Survival lineage for harsh environments; excursion-relaxed slew, guard and speed-floor protection, MacCready and energy terms; heading gain restored to the established 0.6 because the built-in template observes true heading, where the analyzer soft hold was priced for sensor heading error; sensor fault detection of the analyzer wrapper is not part of the built-in true-state template"
+
+[[assets]]
+path = "assets/controllers/autopilot-quiet1-v1.json"
+sha256 = "c1646f16dd30b4f784ac01cc0a1f7034ca20378d6d8fda41acd341d2f36a2cc2"
+source = "Analyzer survival quiet1-rud005-rtau05 parameters"
+source_version = "Controller document schema 1"
+license = "MIT"
+license_url = "../LICENSE"
+attribution = "pr-simulator-game contributors"
+processing = "Quiet survival lineage for harsh environments; exponential-decay inner loop behind the turb protection package; heading gain restored to the established 0.6 because the built-in template observes true heading, where the analyzer soft hold was priced for sensor heading error; sensor fault detection of the analyzer wrapper is not part of the built-in true-state template"
+
+[[assets]]
 path = "assets/controllers/default-rate-v1.json"
 sha256 = "8d5e2f5044d9c5948c31b414079475cf01c1134ad4b8070eedf9c443d327da4c"
 source = "Original two-axis rate controller settings"

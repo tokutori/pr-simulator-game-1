@@ -5,6 +5,10 @@ use super::{PidConfig, TailAngleOfAttackGuard, TailControlError};
 use crate::{ControlMode, FbwAuthority};
 
 /// Pitch cascade, with each stage's output expressed in the next stage's units.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Controller configuration stays a Copy value without allocation in the tick path."
+)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(verus_only, vstd::prelude::verus_verify)]
 pub enum PitchController {
