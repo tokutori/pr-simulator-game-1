@@ -53,11 +53,19 @@ pub enum BundledControllerKind {
     /// lineage, with the established heading gain for true-heading
     /// observation.
     AutopilotQuiet1,
+    /// Analyzer survival synthesis (turb231-rud005-rtau05-hest1)
+    /// adapted to true-state observation: the transferable element
+    /// is the fast MacCready estimate (tau 0.8 s) on the turb212
+    /// protection package. The heading-fusion and vertical-wind
+    /// estimators and the soft heading hold price sensor heading
+    /// error, which the built-in template does not observe, so the
+    /// established heading gain 0.6 is kept as for turb212.
+    AutopilotTurb231,
 }
 
 impl BundledControllerKind {
     /// Every bundled controller in Setup presentation order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::DefaultRate,
         Self::AutopilotSlew010,
         Self::AutopilotExp06G0110,
@@ -66,6 +74,7 @@ impl BundledControllerKind {
         Self::AutopilotDob,
         Self::AutopilotTurb212,
         Self::AutopilotQuiet1,
+        Self::AutopilotTurb231,
     ];
 
     /// Stable controller identifier declared by the bundled document.
@@ -79,6 +88,7 @@ impl BundledControllerKind {
             Self::AutopilotDob => "autopilot-dob-v1",
             Self::AutopilotTurb212 => "autopilot-turb212-v1",
             Self::AutopilotQuiet1 => "autopilot-quiet1-v1",
+            Self::AutopilotTurb231 => "autopilot-turb231-v1",
         }
     }
 
@@ -93,6 +103,7 @@ impl BundledControllerKind {
             Self::AutopilotDob => "autopilot-dob",
             Self::AutopilotTurb212 => "autopilot-turb212",
             Self::AutopilotQuiet1 => "autopilot-quiet1",
+            Self::AutopilotTurb231 => "autopilot-turb231",
         }
     }
 
@@ -109,24 +120,38 @@ impl BundledControllerKind {
             Self::AutopilotDob => "オートパイロット dob（重心ずれ）",
             Self::AutopilotTurb212 => "オートパイロット turb212（頑健）",
             Self::AutopilotQuiet1 => "オートパイロット quiet1（静穏・頑健）",
+            Self::AutopilotTurb231 => "オートパイロット turb231（頑健・ガスト対応）",
         }
     }
 
-    /// One-line presentation description of the design premise.
+    /// One-line presentation description: character, strength and
+    /// weakness. Every controller moves only the tail surfaces; the
+    /// pilot position (centre of gravity) is always pilot-operated.
     pub const fn description(self) -> &'static str {
         match self {
-            Self::DefaultRate => "角速度フィードバック",
-            Self::AutopilotSlew010 => "速度・フレア自動制御、指令速度制限0.10 rad/s",
-            Self::AutopilotExp06G0110 => "指数減衰参照追従、迎角ガード0.110 rad",
+            Self::DefaultRate => {
+                "角速度だけの素直な減衰。速度・フレアは自動化されず、距離と失速余裕はパイロット次第"
+            }
+            Self::AutopilotSlew010 => {
+                "速度・フレア自動で穏やかな均衡型。厳しい環境向けの保護は最小限"
+            }
+            Self::AutopilotExp06G0110 => {
+                "指数減衰で滑らかに姿勢へ接近し失速余裕に寄せた型。距離は控えめ"
+            }
             Self::AutopilotGuardKqCruise87 => {
-                "重心が正しい前提の距離指向、巡航8.7 m/s、MacCready速度調整"
+                "重心が合えば距離最優先。重心ずれと厳しい環境には弱い"
             }
             Self::AutopilotCruise87Slew009Flare05 => {
-                "重心が正しい前提の静穏指向、巡航8.7 m/s、全帯域振動抑制"
+                "重心が合えば全帯域で最も静穏。重心ずれには弱い"
             }
-            Self::AutopilotDob => "外乱推定で未知の重心ずれを吸収する",
-            Self::AutopilotTurb212 => "厳しい環境向けの保護一式と方位保持",
-            Self::AutopilotQuiet1 => "指数減衰の静穏内側ループに厳環境向け保護一式",
+            Self::AutopilotDob => "未知の重心ずれを外乱推定で吸収する。距離と静穏性は中庸",
+            Self::AutopilotTurb212 => "厳しい環境向けの保護一式。穏やかな条件では距離・静穏で劣る",
+            Self::AutopilotQuiet1 => {
+                "厳環境保護に静穏な内側ループを併せ、舵移動が少ない。距離は控えめ"
+            }
+            Self::AutopilotTurb231 => {
+                "turb212系で下降流・ガストへの速度調整が速い。穏やかな条件の距離は控えめ"
+            }
         }
     }
 }
@@ -1790,6 +1815,10 @@ mod tests {
                 BundledControllerKind::AutopilotQuiet1,
                 include_bytes!("../../../assets/controllers/autopilot-quiet1-v1.json").as_slice(),
             ),
+            (
+                BundledControllerKind::AutopilotTurb231,
+                include_bytes!("../../../assets/controllers/autopilot-turb231-v1.json").as_slice(),
+            ),
         ] {
             let document = ControllerDocument::decode_json(bytes).unwrap();
             assert_eq!(document.controller_id, kind.controller_id(), "{kind:?}");
@@ -1835,6 +1864,7 @@ mod tests {
         for bytes in [
             include_bytes!("../../../assets/controllers/autopilot-turb212-v1.json").as_slice(),
             include_bytes!("../../../assets/controllers/autopilot-quiet1-v1.json").as_slice(),
+            include_bytes!("../../../assets/controllers/autopilot-turb231-v1.json").as_slice(),
         ] {
             let document = ControllerDocument::decode_json(bytes).unwrap();
             let YawControllerDocument::AnalyzerHeadingHold {
@@ -1848,6 +1878,18 @@ mod tests {
             assert_eq!(heading_gain, 0.6);
             assert_eq!(rudder_tau_seconds, 0.0);
         }
+        // The turb231 synthesis document differs from turb212 only in
+        // the fast MacCready estimate: the heading-fusion and
+        // vertical-wind estimators price sensor error that the
+        // true-state template does not observe.
+        let turb231 = ControllerDocument::decode_json(include_bytes!(
+            "../../../assets/controllers/autopilot-turb231-v1.json"
+        ))
+        .unwrap();
+        let PitchControllerDocument::AnalyzerAutopilot { autopilot } = turb231.pitch else {
+            panic!("turb231 pitch template");
+        };
+        assert_eq!(autopilot.outer.maccready_tau_seconds, 0.8);
         // Documents written before the protection fields existed keep
         // decoding with the established behaviour as defaults.
         let legacy = ControllerDocument::decode_json(include_bytes!(

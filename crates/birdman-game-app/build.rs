@@ -74,6 +74,7 @@ fn main() {
         workspace_dir.join("assets/controllers/autopilot-dob-v1.json"),
         workspace_dir.join("assets/controllers/autopilot-turb212-v1.json"),
         workspace_dir.join("assets/controllers/autopilot-quiet1-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-turb231-v1.json"),
         aircraft_asset,
     ];
     scenario_files.extend(rust_sources(&workspace_dir, &content_source));

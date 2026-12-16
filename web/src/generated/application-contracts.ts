@@ -1643,7 +1643,7 @@ export type GameUiPlatformCommand = {
  * storage path as a loaded controller file, so record identity and
  * Personal Best separation follow the document SHA-256.
  */
-export type BundledControllerKind = "default_rate" | "autopilot_slew010" | "autopilot_exp06_g0110" | "autopilot_guard_kq_cruise87" | "autopilot_cruise87_slew009_flare05" | "autopilot_dob" | "autopilot_turb212" | "autopilot_quiet1";
+export type BundledControllerKind = "default_rate" | "autopilot_slew010" | "autopilot_exp06_g0110" | "autopilot_guard_kq_cruise87" | "autopilot_cruise87_slew009_flare05" | "autopilot_dob" | "autopilot_turb212" | "autopilot_quiet1" | "autopilot_turb231";
 /**
  * Result presentation mode.
  */

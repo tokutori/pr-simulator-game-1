@@ -5,8 +5,8 @@ use birdman_game_content::{
     AUTOPILOT_CRUISE87_SLEW009_FLARE05_CONTROLLER_JSON, AUTOPILOT_DOB_CONTROLLER_JSON,
     AUTOPILOT_EXP06_G0110_CONTROLLER_JSON, AUTOPILOT_GUARDKQ_CRUISE87_CONTROLLER_JSON,
     AUTOPILOT_QUIET1_CONTROLLER_JSON, AUTOPILOT_SLEW010_CONTROLLER_JSON,
-    AUTOPILOT_TURB212_CONTROLLER_JSON, AircraftDefinition, AircraftDefinitionError,
-    DEFAULT_CONTROLLER_JSON,
+    AUTOPILOT_TURB212_CONTROLLER_JSON, AUTOPILOT_TURB231_CONTROLLER_JSON, AircraftDefinition,
+    AircraftDefinitionError, DEFAULT_CONTROLLER_JSON,
 };
 use birdman_game_core::{
     AnalyzerAutopilotTrimPoint, AnalyzerAutopilotTrimTable, ControllerReference, TailControlProfile,
@@ -35,6 +35,7 @@ pub fn bundled_controller_json(kind: BundledControllerKind) -> &'static [u8] {
         BundledControllerKind::AutopilotDob => AUTOPILOT_DOB_CONTROLLER_JSON,
         BundledControllerKind::AutopilotTurb212 => AUTOPILOT_TURB212_CONTROLLER_JSON,
         BundledControllerKind::AutopilotQuiet1 => AUTOPILOT_QUIET1_CONTROLLER_JSON,
+        BundledControllerKind::AutopilotTurb231 => AUTOPILOT_TURB231_CONTROLLER_JSON,
     }
 }
 use sha2::{Digest, Sha256};
