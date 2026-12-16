@@ -12,6 +12,7 @@ pub struct TailControllerState {
     heading_target_rad: Option<f64>,
     observation_seconds: f64,
     autopilot: AnalyzerAutopilotMemory,
+    rudder_demand_rad: Option<f64>,
 }
 
 impl TailControllerState {
@@ -30,6 +31,7 @@ impl TailControllerState {
             heading_target_rad,
             observation_seconds: 0.0,
             autopilot: AnalyzerAutopilotMemory::INITIAL,
+            rudder_demand_rad: None,
         }
     }
     /// Accepted histories in airspeed, pitch, heading, body-q, body-r order.
@@ -96,6 +98,7 @@ pub(super) struct ControllerCandidate {
     heading_start: Option<f64>,
     heading_rate: f64,
     autopilot: Option<AnalyzerAutopilotMemory>,
+    rudder_demand_rad: Option<f64>,
 }
 
 impl ControllerCandidate {
@@ -130,6 +133,7 @@ impl ControllerCandidate {
             heading_target_rad,
             observation_seconds: seconds,
             autopilot: self.autopilot.unwrap_or(self.previous.autopilot),
+            rudder_demand_rad: self.rudder_demand_rad.or(self.previous.rudder_demand_rad),
         })
     }
 }
@@ -209,6 +213,7 @@ pub fn advance_tail_control(
         heading_start: memory.heading_target_rad,
         heading_rate: 0.0,
         autopilot: None,
+        rudder_demand_rad: None,
     };
     let evaluate = |config, index, error, measurement, periodic, sign| {
         PidEvaluation::evaluate(
@@ -340,14 +345,25 @@ pub fn advance_tail_control(
                 }
                 _ => 0.0,
             };
-            rudder_feedback_rad = Some(
-                (-heading_hold.heading_gain * heading_error
-                    + heading_hold.yaw_rate_gain * observed_r)
-                    .clamp(
-                        -heading_hold.rudder_limit_rad,
-                        heading_hold.rudder_limit_rad,
-                    ),
-            );
+            let demand_rad = (-heading_hold.heading_gain * heading_error
+                + heading_hold.yaw_rate_gain * observed_r)
+                .clamp(
+                    -heading_hold.rudder_limit_rad,
+                    heading_hold.rudder_limit_rad,
+                );
+            // Optional rudder-demand low-pass (analyzer `ap-rudder-tau`):
+            // heading/yaw observation noise reaches the rudder only
+            // through this filter.
+            let filtered_rad = if heading_hold.rudder_tau_seconds > 0.0 {
+                let previous_rad = memory.rudder_demand_rad.unwrap_or(demand_rad);
+                previous_rad
+                    + timestep_seconds / (heading_hold.rudder_tau_seconds + timestep_seconds)
+                        * (demand_rad - previous_rad)
+            } else {
+                demand_rad
+            };
+            candidate.rudder_demand_rad = Some(filtered_rad);
+            rudder_feedback_rad = Some(filtered_rad);
             None
         }
         YawController::Rate { rate } => {

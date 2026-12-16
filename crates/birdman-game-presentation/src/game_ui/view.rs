@@ -764,29 +764,10 @@ fn setup(menu: &mut Menu, context: &GameUiContext<'_>) {
     menu.automatic_sections();
     menu.section("controller", "制御設定", GameUiSectionLayout::Column);
     menu.status("game-setup-controller", "選択中", context.controller_name);
-    for (id, label, description, controller) in [
-        (
-            "default-rate",
-            "既定（rate）",
-            "角速度フィードバック",
-            birdman_game_format::controller::BundledControllerKind::DefaultRate,
-        ),
-        (
-            "autopilot-slew010",
-            "オートパイロット slew010",
-            "速度・フレア自動制御、指令速度制限0.10 rad/s",
-            birdman_game_format::controller::BundledControllerKind::AutopilotSlew010,
-        ),
-        (
-            "autopilot-exp06-g0110",
-            "オートパイロット exp06-g0110",
-            "指数減衰参照追従、迎角ガード0.110 rad",
-            birdman_game_format::controller::BundledControllerKind::AutopilotExp06G0110,
-        ),
-    ] {
+    for controller in birdman_game_format::controller::BundledControllerKind::ALL {
         menu.push(
-            &format!("game-setup-controller-{id}"),
-            label,
+            &format!("game-setup-controller-{}", controller.slug()),
+            controller.label(),
             true,
             "controller",
             GameUiControlContent::Button {
@@ -797,7 +778,7 @@ fn setup(menu: &mut Menu, context: &GameUiContext<'_>) {
                     group: "controller".to_owned(),
                     group_label: "制御器".to_owned(),
                     selected: context.controller_bundled == Some(controller),
-                    description: description.to_owned(),
+                    description: controller.description().to_owned(),
                 },
             },
         );
@@ -1832,17 +1813,9 @@ fn analysis(
         menu.section("analysis-reference", "参照曲線", GameUiSectionLayout::Row);
         for reference in birdman_game_app::application::ReferenceController::ALL {
             let slug = match reference {
-                birdman_game_app::application::ReferenceController::Bundled {
-                    controller: birdman_game_format::controller::BundledControllerKind::DefaultRate,
-                } => "default-rate",
-                birdman_game_app::application::ReferenceController::Bundled {
-                    controller:
-                        birdman_game_format::controller::BundledControllerKind::AutopilotSlew010,
-                } => "autopilot-slew010",
-                birdman_game_app::application::ReferenceController::Bundled {
-                    controller:
-                        birdman_game_format::controller::BundledControllerKind::AutopilotExp06G0110,
-                } => "autopilot-exp06-g0110",
+                birdman_game_app::application::ReferenceController::Bundled { controller } => {
+                    controller.slug()
+                }
                 birdman_game_app::application::ReferenceController::HandsOff {} => "hands-off",
             };
             menu.push(

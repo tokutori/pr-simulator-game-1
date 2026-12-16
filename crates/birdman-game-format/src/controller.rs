@@ -29,14 +29,43 @@ pub enum BundledControllerKind {
     /// Analyzer elevator autopilot, exponential-decay inner loop
     /// (lambda 0.6 /s) with alpha-guard threshold 0.110 rad.
     AutopilotExp06G0110,
+    /// Analyzer distance lineage (guardkq-cruise87): cruise 8.7 m/s,
+    /// capped/fading alpha guard, MacCready speed-to-fly. Premised on
+    /// a correctly placed centre of gravity.
+    AutopilotGuardKqCruise87,
+    /// Analyzer quiet lineage (cruise87-slew009-flare05-kt08-kdv001):
+    /// cruise 8.7 m/s, slew 0.09 rad/s, monotone flare reference and
+    /// speed-derivative damping suppressing vibration in every band.
+    /// Premised on a correctly placed centre of gravity.
+    AutopilotCruise87Slew009Flare05,
+    /// Analyzer disturbance-observer autopilot: the trim state is a
+    /// disturbance estimate with a wide clamp, absorbing an unknown
+    /// composite centre-of-gravity offset.
+    AutopilotDob,
+    /// Analyzer survival lineage (turb212): excursion-relaxed slew,
+    /// speed-floor and guard protection, MacCready and energy terms
+    /// for harsh environments. The heading gain is the established
+    /// 0.6: the analyzer soft hold was priced for sensor heading
+    /// error, and the built-in template observes true heading.
+    AutopilotTurb212,
+    /// Analyzer quiet survival lineage (quiet1): exponential-decay
+    /// inner loop behind the same protection package as the turb
+    /// lineage, with the established heading gain for true-heading
+    /// observation.
+    AutopilotQuiet1,
 }
 
 impl BundledControllerKind {
     /// Every bundled controller in Setup presentation order.
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 8] = [
         Self::DefaultRate,
         Self::AutopilotSlew010,
         Self::AutopilotExp06G0110,
+        Self::AutopilotGuardKqCruise87,
+        Self::AutopilotCruise87Slew009Flare05,
+        Self::AutopilotDob,
+        Self::AutopilotTurb212,
+        Self::AutopilotQuiet1,
     ];
 
     /// Stable controller identifier declared by the bundled document.
@@ -45,6 +74,59 @@ impl BundledControllerKind {
             Self::DefaultRate => "bpg-tail-rate-v1",
             Self::AutopilotSlew010 => "autopilot-slew010-v1",
             Self::AutopilotExp06G0110 => "autopilot-exp06-g0110-v1",
+            Self::AutopilotGuardKqCruise87 => "autopilot-guardkq-cruise87-v1",
+            Self::AutopilotCruise87Slew009Flare05 => "autopilot-cruise87-slew009-flare05-v1",
+            Self::AutopilotDob => "autopilot-dob-v1",
+            Self::AutopilotTurb212 => "autopilot-turb212-v1",
+            Self::AutopilotQuiet1 => "autopilot-quiet1-v1",
+        }
+    }
+
+    /// Stable presentation slug naming this bundled controller.
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::DefaultRate => "default-rate",
+            Self::AutopilotSlew010 => "autopilot-slew010",
+            Self::AutopilotExp06G0110 => "autopilot-exp06-g0110",
+            Self::AutopilotGuardKqCruise87 => "autopilot-guardkq-cruise87",
+            Self::AutopilotCruise87Slew009Flare05 => "autopilot-cruise87-slew009-flare05",
+            Self::AutopilotDob => "autopilot-dob",
+            Self::AutopilotTurb212 => "autopilot-turb212",
+            Self::AutopilotQuiet1 => "autopilot-quiet1",
+        }
+    }
+
+    /// Shared presentation label naming this bundled controller.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::DefaultRate => "既定（rate）",
+            Self::AutopilotSlew010 => "オートパイロット slew010",
+            Self::AutopilotExp06G0110 => "オートパイロット exp06-g0110",
+            Self::AutopilotGuardKqCruise87 => "オートパイロット guardkq-cruise87（距離）",
+            Self::AutopilotCruise87Slew009Flare05 => {
+                "オートパイロット cruise87-slew009-flare05（静穏）"
+            }
+            Self::AutopilotDob => "オートパイロット dob（重心ずれ）",
+            Self::AutopilotTurb212 => "オートパイロット turb212（頑健）",
+            Self::AutopilotQuiet1 => "オートパイロット quiet1（静穏・頑健）",
+        }
+    }
+
+    /// One-line presentation description of the design premise.
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::DefaultRate => "角速度フィードバック",
+            Self::AutopilotSlew010 => "速度・フレア自動制御、指令速度制限0.10 rad/s",
+            Self::AutopilotExp06G0110 => "指数減衰参照追従、迎角ガード0.110 rad",
+            Self::AutopilotGuardKqCruise87 => {
+                "重心が正しい前提の距離指向、巡航8.7 m/s、MacCready速度調整"
+            }
+            Self::AutopilotCruise87Slew009Flare05 => {
+                "重心が正しい前提の静穏指向、巡航8.7 m/s、全帯域振動抑制"
+            }
+            Self::AutopilotDob => "外乱推定で未知の重心ずれを吸収する",
+            Self::AutopilotTurb212 => "厳しい環境向けの保護一式と方位保持",
+            Self::AutopilotQuiet1 => "指数減衰の静穏内側ループに厳環境向け保護一式",
         }
     }
 }
@@ -92,6 +174,10 @@ pub struct PidDocument {
 }
 
 /// Legal pitch cascades, always ending at a body-q rate PID.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Controller documents stay Copy values without allocation."
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "template", rename_all = "snake_case", deny_unknown_fields)]
@@ -128,6 +214,40 @@ pub enum PitchControllerDocument {
         /// Permitted trim-relative pitch commands.
         pitch_offset_bounds_rad: [f64; 2],
     },
+}
+
+fn default_speed_derivative_tau_seconds() -> f64 {
+    0.3
+}
+fn default_energy_sink_command_mps() -> f64 {
+    0.25
+}
+fn default_energy_rate_tau_seconds() -> f64 {
+    0.5
+}
+fn default_maccready_tau_seconds() -> f64 {
+    2.5
+}
+fn default_maccready_cap_mps() -> f64 {
+    1.5
+}
+fn default_maccready_fade_m() -> f64 {
+    4.0
+}
+fn default_launch_fade_seconds() -> f64 {
+    8.0
+}
+fn default_disturbance_rate() -> f64 {
+    0.012
+}
+fn default_disturbance_slew_max() -> f64 {
+    0.35
+}
+fn default_monotone_reference_tau_seconds() -> f64 {
+    0.3
+}
+fn default_pitch_floor_rad() -> f64 {
+    -1.0
 }
 
 /// Analyzer-autopilot cascade parameters. All values are controller-owned;
@@ -186,6 +306,35 @@ pub struct AnalyzerAutopilotOuterLoopDocument {
     pub speed_floor_mps: f64,
     /// Pitch-command reduction per m/s below the speed floor.
     pub speed_floor_gain_rad_per_mps: f64,
+    /// Pitch-command change per m/s^2 of filtered airspeed rate;
+    /// zero disables the term.
+    #[serde(default)]
+    pub speed_derivative_pitch_gain_rad_per_mps2: f64,
+    /// Airspeed-rate filter time constant in seconds.
+    #[serde(default = "default_speed_derivative_tau_seconds")]
+    pub speed_derivative_tau_seconds: f64,
+    /// Pitch-command change per m/s of energy-height-rate error;
+    /// zero disables the term.
+    #[serde(default)]
+    pub energy_rate_gain_rad_per_mps: f64,
+    /// Commanded energy-height decay rate in m/s, positive downward.
+    #[serde(default = "default_energy_sink_command_mps")]
+    pub energy_sink_command_mps: f64,
+    /// Energy-height-rate filter time constant in seconds.
+    #[serde(default = "default_energy_rate_tau_seconds")]
+    pub energy_rate_tau_seconds: f64,
+    /// MacCready speed-to-fly gain; zero disables the term.
+    #[serde(default)]
+    pub maccready_gain: f64,
+    /// Excess-decay averaging time constant in seconds.
+    #[serde(default = "default_maccready_tau_seconds")]
+    pub maccready_tau_seconds: f64,
+    /// Cruise-speed increase cap in m/s.
+    #[serde(default = "default_maccready_cap_mps")]
+    pub maccready_cap_mps: f64,
+    /// Altitude fade band in metres above the flare neighbourhood.
+    #[serde(default = "default_maccready_fade_m")]
+    pub maccready_fade_m: f64,
 }
 
 /// Inner attitude/rate loop of the analyzer autopilot.
@@ -207,6 +356,20 @@ pub struct AnalyzerAutopilotInnerLoopDocument {
     pub command_slew_rad_per_second: f64,
     /// Elevator demand clamp magnitude in radians.
     pub elevator_limit_rad: f64,
+    /// Slew ceiling in rad/s under a large pitch excursion; zero
+    /// keeps the fixed slew.
+    #[serde(default)]
+    pub slew_relax_max_rad_per_second: f64,
+    /// Extra pitch-attitude gain under a nose-down attitude error;
+    /// zero disables the term.
+    #[serde(default)]
+    pub nosedown_pitch_gain_extra: f64,
+    /// Restrict the nose-down extra gain to the launch window.
+    #[serde(default)]
+    pub nosedown_launch_only: bool,
+    /// Launch-window fade duration in seconds.
+    #[serde(default = "default_launch_fade_seconds")]
+    pub launch_fade_seconds: f64,
 }
 
 /// Trim feedforward and integral of the analyzer autopilot.
@@ -224,6 +387,16 @@ pub struct AnalyzerAutopilotTrimDocument {
     pub integral_altitude_margin_m: f64,
     /// Speed-error gate for trim integration in m/s.
     pub integral_speed_error_gate_mps: f64,
+    /// Disturbance-observer clamp magnitude in incidence radians;
+    /// zero keeps the trim integral.
+    #[serde(default)]
+    pub disturbance_limit_rad: f64,
+    /// Disturbance-estimate rate per (m/s) per second of speed error.
+    #[serde(default = "default_disturbance_rate")]
+    pub disturbance_rate_rad_per_mps_second: f64,
+    /// Slew ceiling in rad/s as the disturbance estimate grows.
+    #[serde(default = "default_disturbance_slew_max")]
+    pub disturbance_slew_max_rad_per_second: f64,
     /// Alpha search interval for solving the aircraft trim table. It spans
     /// the flare-to-cruise speed range and is wider than a launch trim
     /// interval; the analyzer solves its table over the same interval.
@@ -253,6 +426,16 @@ pub struct AnalyzerAutopilotFlareDocument {
     pub representative_sink_tau_seconds: f64,
     /// Sink-command ceiling in m/s.
     pub sink_command_max_mps: f64,
+    /// Hold the minimum filtered altitude as the flare reference.
+    #[serde(default)]
+    pub monotone_reference: bool,
+    /// Monotone-reference altitude filter time constant in seconds.
+    #[serde(default = "default_monotone_reference_tau_seconds")]
+    pub monotone_reference_tau_seconds: f64,
+    /// Pitch-command filter time constant inside the flare band in
+    /// seconds; zero keeps the outer-loop time constant.
+    #[serde(default)]
+    pub pitch_command_tau_seconds: f64,
 }
 
 /// Alpha-guard floor of the analyzer autopilot.
@@ -264,6 +447,17 @@ pub struct AnalyzerAutopilotAlphaGuardDocument {
     pub threshold_rad: f64,
     /// Elevator floor gain beyond the threshold.
     pub floor_gain: f64,
+    /// Guard-floor cap in incidence radians; zero keeps the elevator
+    /// limit as the cap.
+    #[serde(default)]
+    pub floor_cap_rad: f64,
+    /// Pitch floor in radians below which the guard fades out;
+    /// -1 disables the fade.
+    #[serde(default = "default_pitch_floor_rad")]
+    pub pitch_floor_rad: f64,
+    /// Launch-window pitch floor in radians; -1 keeps one floor.
+    #[serde(default = "default_pitch_floor_rad")]
+    pub pitch_floor_launch_rad: f64,
 }
 
 impl AnalyzerAutopilotDocument {
@@ -285,6 +479,17 @@ impl AnalyzerAutopilotDocument {
                 pitch_command_bounds_rad: self.outer.pitch_command_bounds_rad,
                 speed_floor_mps: self.outer.speed_floor_mps,
                 speed_floor_gain_rad_per_mps: self.outer.speed_floor_gain_rad_per_mps,
+                speed_derivative_pitch_gain_rad_per_mps2: self
+                    .outer
+                    .speed_derivative_pitch_gain_rad_per_mps2,
+                speed_derivative_tau_seconds: self.outer.speed_derivative_tau_seconds,
+                energy_rate_gain_rad_per_mps: self.outer.energy_rate_gain_rad_per_mps,
+                energy_sink_command_mps: self.outer.energy_sink_command_mps,
+                energy_rate_tau_seconds: self.outer.energy_rate_tau_seconds,
+                maccready_gain: self.outer.maccready_gain,
+                maccready_tau_seconds: self.outer.maccready_tau_seconds,
+                maccready_cap_mps: self.outer.maccready_cap_mps,
+                maccready_fade_m: self.outer.maccready_fade_m,
             },
             inner: AnalyzerAutopilotInnerLoop {
                 pitch_gain: self.inner.pitch_gain,
@@ -294,6 +499,10 @@ impl AnalyzerAutopilotDocument {
                 pitch_command_rate_tau_seconds: self.inner.pitch_command_rate_tau_seconds,
                 command_slew_rad_per_second: self.inner.command_slew_rad_per_second,
                 elevator_limit_rad: self.inner.elevator_limit_rad,
+                slew_relax_max_rad_per_second: self.inner.slew_relax_max_rad_per_second,
+                nosedown_pitch_gain_extra: self.inner.nosedown_pitch_gain_extra,
+                nosedown_launch_only: self.inner.nosedown_launch_only,
+                launch_fade_seconds: self.inner.launch_fade_seconds,
             },
             trim: AnalyzerAutopilotTrim {
                 feedforward_rad_per_m: self.trim.feedforward_rad_per_m,
@@ -301,6 +510,9 @@ impl AnalyzerAutopilotDocument {
                 integral_limit_rad: self.trim.integral_limit_rad,
                 integral_altitude_margin_m: self.trim.integral_altitude_margin_m,
                 integral_speed_error_gate_mps: self.trim.integral_speed_error_gate_mps,
+                disturbance_limit_rad: self.trim.disturbance_limit_rad,
+                disturbance_rate_rad_per_mps_second: self.trim.disturbance_rate_rad_per_mps_second,
+                disturbance_slew_max_rad_per_second: self.trim.disturbance_slew_max_rad_per_second,
             },
             flare: AnalyzerAutopilotFlare {
                 speed_mps: self.flare.speed_mps,
@@ -312,17 +524,23 @@ impl AnalyzerAutopilotDocument {
                 reentry_hysteresis_m: self.flare.reentry_hysteresis_m,
                 representative_sink_tau_seconds: self.flare.representative_sink_tau_seconds,
                 sink_command_max_mps: self.flare.sink_command_max_mps,
+                monotone_reference: self.flare.monotone_reference,
+                monotone_reference_tau_seconds: self.flare.monotone_reference_tau_seconds,
+                pitch_command_tau_seconds: self.flare.pitch_command_tau_seconds,
             },
             alpha_guard: AnalyzerAutopilotAlphaGuard {
                 threshold_rad: self.alpha_guard.threshold_rad,
                 floor_gain: self.alpha_guard.floor_gain,
+                floor_cap_rad: self.alpha_guard.floor_cap_rad,
+                pitch_floor_rad: self.alpha_guard.pitch_floor_rad,
+                pitch_floor_launch_rad: self.alpha_guard.pitch_floor_launch_rad,
             },
         }
     }
 
     fn collect(self, issues: &mut Vec<ControllerValidationIssue>) {
         use ControllerValidationCode::Target as C;
-        let nonnegative: [(&str, f64); 13] = [
+        let nonnegative: [(&str, f64); 24] = [
             (
                 "/pitch/autopilot/schedule/headwind_gain",
                 self.schedule.headwind_gain,
@@ -372,13 +590,57 @@ impl AnalyzerAutopilotDocument {
                 "/pitch/autopilot/alpha_guard/floor_gain",
                 self.alpha_guard.floor_gain,
             ),
+            (
+                "/pitch/autopilot/outer/energy_rate_gain_rad_per_mps",
+                self.outer.energy_rate_gain_rad_per_mps,
+            ),
+            (
+                "/pitch/autopilot/outer/energy_sink_command_mps",
+                self.outer.energy_sink_command_mps,
+            ),
+            (
+                "/pitch/autopilot/outer/maccready_gain",
+                self.outer.maccready_gain,
+            ),
+            (
+                "/pitch/autopilot/outer/maccready_cap_mps",
+                self.outer.maccready_cap_mps,
+            ),
+            (
+                "/pitch/autopilot/inner/slew_relax_max_rad_per_second",
+                self.inner.slew_relax_max_rad_per_second,
+            ),
+            (
+                "/pitch/autopilot/inner/nosedown_pitch_gain_extra",
+                self.inner.nosedown_pitch_gain_extra,
+            ),
+            (
+                "/pitch/autopilot/trim/disturbance_limit_rad",
+                self.trim.disturbance_limit_rad,
+            ),
+            (
+                "/pitch/autopilot/trim/disturbance_rate_rad_per_mps_second",
+                self.trim.disturbance_rate_rad_per_mps_second,
+            ),
+            (
+                "/pitch/autopilot/trim/disturbance_slew_max_rad_per_second",
+                self.trim.disturbance_slew_max_rad_per_second,
+            ),
+            (
+                "/pitch/autopilot/flare/pitch_command_tau_seconds",
+                self.flare.pitch_command_tau_seconds,
+            ),
+            (
+                "/pitch/autopilot/alpha_guard/floor_cap_rad",
+                self.alpha_guard.floor_cap_rad,
+            ),
         ];
         for (path, value) in nonnegative {
             if !value.is_finite() || value < 0.0 {
                 issue(issues, C, path, value, "finite nonnegative value");
             }
         }
-        let positive: [(&str, f64); 15] = [
+        let positive: [(&str, f64); 21] = [
             (
                 "/pitch/autopilot/schedule/target_speed_mps",
                 self.schedule.target_speed_mps,
@@ -436,6 +698,30 @@ impl AnalyzerAutopilotDocument {
                 "/pitch/autopilot/flare/sink_rate_gain_per_second",
                 self.flare.sink_rate_gain_per_second,
             ),
+            (
+                "/pitch/autopilot/outer/speed_derivative_tau_seconds",
+                self.outer.speed_derivative_tau_seconds,
+            ),
+            (
+                "/pitch/autopilot/outer/energy_rate_tau_seconds",
+                self.outer.energy_rate_tau_seconds,
+            ),
+            (
+                "/pitch/autopilot/outer/maccready_tau_seconds",
+                self.outer.maccready_tau_seconds,
+            ),
+            (
+                "/pitch/autopilot/outer/maccready_fade_m",
+                self.outer.maccready_fade_m,
+            ),
+            (
+                "/pitch/autopilot/inner/launch_fade_seconds",
+                self.inner.launch_fade_seconds,
+            ),
+            (
+                "/pitch/autopilot/flare/monotone_reference_tau_seconds",
+                self.flare.monotone_reference_tau_seconds,
+            ),
         ];
         for (path, value) in positive {
             if !value.is_finite() || value <= 0.0 {
@@ -481,6 +767,51 @@ impl AnalyzerAutopilotDocument {
                 "/pitch/autopilot/inner/exp_command_feedforward",
                 self.inner.exp_command_feedforward,
                 "finite feedforward weight in [0,2]",
+            );
+        }
+        for (path, value, expected) in [
+            (
+                "/pitch/autopilot/outer/speed_derivative_pitch_gain_rad_per_mps2",
+                self.outer.speed_derivative_pitch_gain_rad_per_mps2,
+                "finite value",
+            ),
+            (
+                "/pitch/autopilot/alpha_guard/pitch_floor_rad",
+                self.alpha_guard.pitch_floor_rad,
+                "finite value in [-1, pi/2]",
+            ),
+            (
+                "/pitch/autopilot/alpha_guard/pitch_floor_launch_rad",
+                self.alpha_guard.pitch_floor_launch_rad,
+                "finite value in [-1, pi/2]",
+            ),
+        ] {
+            let in_range =
+                if path.ends_with("pitch_floor_rad") || path.ends_with("pitch_floor_launch_rad") {
+                    (-1.0..=core::f64::consts::FRAC_PI_2).contains(&value)
+                } else {
+                    value.is_finite()
+                };
+            if !in_range {
+                issue(issues, C, path, value, expected);
+            }
+        }
+        if self.alpha_guard.floor_cap_rad > self.inner.elevator_limit_rad {
+            issue(
+                issues,
+                C,
+                "/pitch/autopilot/alpha_guard/floor_cap_rad",
+                self.alpha_guard.floor_cap_rad,
+                "at most the elevator limit",
+            );
+        }
+        if self.trim.disturbance_limit_rad > self.inner.elevator_limit_rad {
+            issue(
+                issues,
+                C,
+                "/pitch/autopilot/trim/disturbance_limit_rad",
+                self.trim.disturbance_limit_rad,
+                "at most the elevator limit",
             );
         }
         interval(
@@ -538,6 +869,10 @@ pub enum YawControllerDocument {
         yaw_rate_gain: f64,
         /// Rudder demand clamp magnitude in radians.
         rudder_limit_rad: f64,
+        /// Rudder-demand low-pass time constant in seconds; zero
+        /// passes the demand through.
+        #[serde(default)]
+        rudder_tau_seconds: f64,
     },
     /// Held/integrated heading target to heading Euler-rate, then body-r feedback.
     HeadingRate {
@@ -883,10 +1218,12 @@ impl ControllerDocument {
                 heading_gain,
                 yaw_rate_gain,
                 rudder_limit_rad,
+                rudder_tau_seconds,
             } => {
                 for (field, value) in [
                     ("heading_gain", heading_gain),
                     ("yaw_rate_gain", yaw_rate_gain),
+                    ("rudder_tau_seconds", rudder_tau_seconds),
                 ] {
                     if !value.is_finite() || value < 0.0 {
                         issue(
@@ -1162,11 +1499,13 @@ impl ControllerDocument {
                     heading_gain,
                     yaw_rate_gain,
                     rudder_limit_rad,
+                    rudder_tau_seconds,
                 } => YawController::AnalyzerHeadingHold {
                     heading_hold: AnalyzerHeadingHoldParams {
                         heading_gain,
                         yaw_rate_gain,
                         rudder_limit_rad,
+                        rudder_tau_seconds,
                     },
                 },
                 YawControllerDocument::Rate { rate } => YawController::Rate {
@@ -1416,6 +1755,111 @@ mod tests {
             bundled().controller_id,
             BundledControllerKind::DefaultRate.controller_id()
         );
+    }
+
+    #[test]
+    fn diverse_bundled_autopilot_documents_decode_and_resolve() {
+        // Analyzer lineages by design premise: distance and quiet
+        // premised on a correctly placed centre of gravity, the
+        // disturbance observer absorbing an unknown centre-of-gravity
+        // offset, and the turb/quiet1 survival lineages for harsh
+        // environments. Mixed mode blends half pilot intent; Automatic
+        // flies the law in full.
+        for (kind, bytes) in [
+            (
+                BundledControllerKind::AutopilotGuardKqCruise87,
+                include_bytes!("../../../assets/controllers/autopilot-guardkq-cruise87-v1.json")
+                    .as_slice(),
+            ),
+            (
+                BundledControllerKind::AutopilotCruise87Slew009Flare05,
+                include_bytes!(
+                    "../../../assets/controllers/autopilot-cruise87-slew009-flare05-v1.json"
+                )
+                .as_slice(),
+            ),
+            (
+                BundledControllerKind::AutopilotDob,
+                include_bytes!("../../../assets/controllers/autopilot-dob-v1.json").as_slice(),
+            ),
+            (
+                BundledControllerKind::AutopilotTurb212,
+                include_bytes!("../../../assets/controllers/autopilot-turb212-v1.json").as_slice(),
+            ),
+            (
+                BundledControllerKind::AutopilotQuiet1,
+                include_bytes!("../../../assets/controllers/autopilot-quiet1-v1.json").as_slice(),
+            ),
+        ] {
+            let document = ControllerDocument::decode_json(bytes).unwrap();
+            assert_eq!(document.controller_id, kind.controller_id(), "{kind:?}");
+            assert_eq!(document.shared_authority, 0.5, "{kind:?}");
+            assert!(matches!(
+                document.pitch,
+                PitchControllerDocument::AnalyzerAutopilot { .. }
+            ));
+            assert!(matches!(
+                document.yaw,
+                YawControllerDocument::AnalyzerHeadingHold { .. }
+            ));
+            let speeds = [7.2, 7.6, 8.0, 8.6, 9.25, 10.0, 10.6, 11.2];
+            let trim_table =
+                birdman_game_core::AnalyzerAutopilotTrimTable::try_new(&speeds.map(|speed_mps| {
+                    birdman_game_core::AnalyzerAutopilotTrimPoint {
+                        speed_mps,
+                        pilot_position_m: 0.0,
+                        pitch_rad: 0.1,
+                    }
+                }))
+                .unwrap();
+            document
+                .core_profile(
+                    ControllerReference::try_new(0.1, 9.35)
+                        .unwrap()
+                        .with_autopilot_trim_table(trim_table),
+                    0.08,
+                )
+                .unwrap();
+        }
+        // The disturbance observer document carries its wide clamp;
+        // the survival documents carry the established heading gain
+        // for true-heading observation.
+        let dob = ControllerDocument::decode_json(include_bytes!(
+            "../../../assets/controllers/autopilot-dob-v1.json"
+        ))
+        .unwrap();
+        let PitchControllerDocument::AnalyzerAutopilot { autopilot } = dob.pitch else {
+            panic!("dob pitch template");
+        };
+        assert_eq!(autopilot.trim.disturbance_limit_rad, 0.14);
+        for bytes in [
+            include_bytes!("../../../assets/controllers/autopilot-turb212-v1.json").as_slice(),
+            include_bytes!("../../../assets/controllers/autopilot-quiet1-v1.json").as_slice(),
+        ] {
+            let document = ControllerDocument::decode_json(bytes).unwrap();
+            let YawControllerDocument::AnalyzerHeadingHold {
+                heading_gain,
+                rudder_tau_seconds,
+                ..
+            } = document.yaw
+            else {
+                panic!("survival yaw template");
+            };
+            assert_eq!(heading_gain, 0.6);
+            assert_eq!(rudder_tau_seconds, 0.0);
+        }
+        // Documents written before the protection fields existed keep
+        // decoding with the established behaviour as defaults.
+        let legacy = ControllerDocument::decode_json(include_bytes!(
+            "../../../assets/controllers/autopilot-slew010-v1.json"
+        ))
+        .unwrap();
+        let PitchControllerDocument::AnalyzerAutopilot { autopilot } = legacy.pitch else {
+            panic!("legacy pitch template");
+        };
+        assert_eq!(autopilot.trim.disturbance_limit_rad, 0.0);
+        assert_eq!(autopilot.alpha_guard.pitch_floor_rad, -1.0);
+        assert_eq!(autopilot.outer.maccready_gain, 0.0);
     }
 
     #[test]

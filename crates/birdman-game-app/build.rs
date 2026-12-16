@@ -69,6 +69,11 @@ fn main() {
         workspace_dir.join("assets/controllers/default-rate-v1.json"),
         workspace_dir.join("assets/controllers/autopilot-slew010-v1.json"),
         workspace_dir.join("assets/controllers/autopilot-exp06-g0110-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-guardkq-cruise87-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-cruise87-slew009-flare05-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-dob-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-turb212-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-quiet1-v1.json"),
         aircraft_asset,
     ];
     scenario_files.extend(rust_sources(&workspace_dir, &content_source));
