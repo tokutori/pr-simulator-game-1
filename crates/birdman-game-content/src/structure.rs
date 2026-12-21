@@ -451,13 +451,17 @@ impl StructuralGeometry {
                 + fraction * (stations[stations.len() - 1].forward_m - stations[0].forward_m)
         };
         let frame_radius = structure.cockpit_frame_radius_m;
-        let nose = inset_shell_point(
-            shape,
-            stations[source.nose_station as usize].forward_m,
-            [0.0, -1.0],
-            frame_radius,
-            sampling,
-        )?;
+        let upper = [-1.0, 1.0].map(|side| {
+            source.upper_station_fractions.map(|fraction| {
+                inset_shell_point(
+                    shape,
+                    forward(fraction),
+                    [side, 1.0],
+                    frame_radius,
+                    sampling,
+                )
+            })
+        });
         let lower = [-1.0, 1.0].map(|side| {
             source.lower_station_fractions.map(|fraction| {
                 inset_shell_point(
@@ -470,20 +474,10 @@ impl StructuralGeometry {
             })
         });
         let attachments = beam_attachments(shape)?;
-        for (side_index, side) in [-1.0, 1.0].into_iter().enumerate() {
-            let [upper_front, upper_rear] = source.upper_station_fractions.map(|fraction| {
-                inset_shell_point(
-                    shape,
-                    forward(fraction),
-                    [side, 1.0],
-                    frame_radius,
-                    sampling,
-                )
-            });
-            let [upper_front, upper_rear] = [upper_front?, upper_rear?];
+        for (side_index, _side) in [-1.0, 1.0].into_iter().enumerate() {
+            let [upper_front, upper_rear] = [upper[side_index][0]?, upper[side_index][1]?];
             let [lower_front, lower_rear] = [lower[side_index][0]?, lower[side_index][1]?];
             for (first, last, radius) in [
-                (nose, upper_front, frame_radius),
                 (upper_front, upper_rear, frame_radius),
                 (lower_front, lower_rear, frame_radius),
                 (upper_front, lower_front, source.cross_radius_m),
@@ -512,6 +506,12 @@ impl StructuralGeometry {
                 )?;
             }
         }
+        self.add_tube(
+            StructuralPartKind::CockpitFrame,
+            StructuralAttachment::Rigid,
+            [upper[0][0]?, upper[1][0]?].map(BodyPoint::components),
+            source.cross_radius_m,
+        )?;
         for (left, right) in lower[0].into_iter().zip(lower[1]) {
             self.add_tube(
                 StructuralPartKind::CockpitFrame,

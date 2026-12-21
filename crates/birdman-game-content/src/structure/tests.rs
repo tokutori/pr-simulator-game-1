@@ -41,7 +41,7 @@ fn all_structural_parts_share_contact_vertices_and_complete_local_topology() {
         (StructuralPartKind::Foam, 54),
         (StructuralPartKind::MainBeam, 1),
         (StructuralPartKind::TailSupport, 1),
-        (StructuralPartKind::CockpitFrame, 18),
+        (StructuralPartKind::CockpitFrame, 17),
         (StructuralPartKind::CanopyRim, 16),
     ] {
         assert_eq!(
