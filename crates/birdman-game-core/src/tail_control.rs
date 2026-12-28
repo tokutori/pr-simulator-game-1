@@ -20,8 +20,9 @@ pub use actuator::{TailActuatorUpdate, TailIncidenceRequest, advance_tail_actuat
 pub use autopilot::{
     AnalyzerAutopilotAlphaGuard, AnalyzerAutopilotFlare, AnalyzerAutopilotInnerLoop,
     AnalyzerAutopilotMemory, AnalyzerAutopilotOuterLoop, AnalyzerAutopilotParams,
-    AnalyzerAutopilotSchedule, AnalyzerAutopilotTrim, AnalyzerAutopilotTrimPoint,
-    AnalyzerAutopilotTrimTable, AnalyzerHeadingHoldParams, headwind_along_heading_mps,
+    AnalyzerAutopilotProtection, AnalyzerAutopilotSchedule, AnalyzerAutopilotTrim,
+    AnalyzerAutopilotTrimPoint, AnalyzerAutopilotTrimTable, AnalyzerHeadingHoldParams,
+    AnalyzerReversalFdi, headwind_along_heading_mps,
 };
 pub use config::{ControllerReference, PitchController, TailControlProfile, YawController};
 use controller::ControllerCandidate;

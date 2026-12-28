@@ -835,6 +835,7 @@ fn autopilot_params() -> AnalyzerAutopilotParams {
             pitch_floor_rad: -1.0,
             pitch_floor_launch_rad: -1.0,
         },
+        protection: AnalyzerAutopilotProtection::LEGACY,
     }
 }
 
