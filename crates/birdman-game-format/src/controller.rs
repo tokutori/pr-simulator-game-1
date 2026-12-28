@@ -356,6 +356,42 @@ impl BundledControllerKind {
             }
         }
     }
+
+    /// Reference benchmark condition shared by every bundled
+    /// controller: same aircraft, seed 42, pilot position held at
+    /// trim, automatic tail control only.
+    pub const BENCHMARK_CONDITION: &'static str =
+        "参考値: 無風／typical天候、seed 42、重心trim保持、自動尾翼のみ";
+
+    /// Measured reference flight distance in metres under
+    /// [`Self::BENCHMARK_CONDITION`], as `(calm, typical)`.
+    /// Single derivation table for the selection screen; values are
+    /// the stage77 full reflight of all 20 bundled controllers
+    /// under identical conditions.
+    pub const fn benchmark_distance_m(self) -> (f64, f64) {
+        match self {
+            Self::DefaultRate => (391.1, 298.8),
+            Self::AutopilotSlew010 => (541.1, 400.4),
+            Self::AutopilotExp06G0110 => (537.9, 399.0),
+            Self::AutopilotGuardKqCruise87 => (528.7, 399.0),
+            Self::AutopilotCruise87Slew009Flare05 => (525.6, 396.5),
+            Self::AutopilotDob => (541.2, 400.6),
+            Self::AutopilotTurb212 => (523.7, 397.1),
+            Self::AutopilotQuiet1 => (524.1, 395.5),
+            Self::AutopilotTurb231 => (523.7, 397.1),
+            Self::AutopilotQuietRelerr14 => (525.6, 396.5),
+            Self::AutopilotEv015 => (523.7, 397.2),
+            Self::AutopilotQuietEv015 => (525.6, 396.5),
+            Self::AutopilotCgVar4 => (423.0, 322.2),
+            Self::AutopilotDistanceWin20Lag01 => (529.5, 399.2),
+            Self::AutopilotQuietEv015Exact => (525.6, 396.5),
+            Self::AutopilotCgTicks8 => (423.0, 322.2),
+            Self::AutopilotCgGateT2 => (423.0, 322.2),
+            Self::AutopilotQuietWin16 => (525.6, 396.5),
+            Self::AutopilotSpanwiseVf91 => (537.9, 402.0),
+            Self::AutopilotBalancedC96 => (541.1, 401.9),
+        }
+    }
 }
 
 /// A controller's fixed legal cascade and operating limits.
@@ -2465,6 +2501,13 @@ mod tests {
                 "{kind:?}: {}",
                 kind.description()
             );
+        }
+        // Every bundled controller carries a positive measured
+        // benchmark distance for the selection screen.
+        assert_eq!(BundledControllerKind::ALL.len(), 20);
+        for kind in BundledControllerKind::ALL {
+            let (calm, typical) = kind.benchmark_distance_m();
+            assert!(calm > 0.0 && typical > 0.0, "{kind:?}: {calm} {typical}");
         }
     }
 

@@ -32,7 +32,7 @@
 ## Flight Setupと難易度
 
 - 機体: 「機体JSONを読み込む」で選んだ機体を保存し、Web・NativeのScreen・VRへ共通に反映する。「読み込んだ機体を削除する」で既定機体へ戻す。
-- 制御器: 既定（rate）とAnalyzer系統のオートパイロット19種（slew010、exp06-g0110、guardkq-cruise87（距離）、cruise87-slew009-flare05（静穏）、dob（重心ずれ）、turb212（頑健）、quiet1（静穏・頑健）、turb231（頑健・ガスト対応）、quiet-relerr14（静穏・真値）、ev015（正式型・逆接続検知）、quiet-ev015（静穏・逆接続検知）、cg-var4（尾翼ダンパ・逆接続検知）、distance-win20lag01（距離・逆接続検知）、quiet-ev015-exact（静穏・逆接続検知）、cg-ticks8（尾翼ダンパ・頑健・逆接続検知）、cg-gatet2（尾翼ダンパ・頑健・逆接続検知）、quiet-win16（静穏・逆接続検知）、spanwise-vf91（spanwise深部・逆接続検知）、balanced-c96（均衡・逆接続検知））から選択する。各選択肢に特性・得意・苦手の説明を表示する。制御器は尾翼だけを操作し、重心移動は全モードでパイロット操作である。選択はScreen・VR共通のSetupで行い、制御設定JSONの読込みと同じ保存経路で保持する。「制御設定JSONを読み込む」で独自の制御設定も選択できる。
+- 制御器: 既定（rate）とAnalyzer系統のオートパイロット19種（slew010、exp06-g0110、guardkq-cruise87（距離）、cruise87-slew009-flare05（静穏）、dob（重心ずれ）、turb212（頑健）、quiet1（静穏・頑健）、turb231（頑健・ガスト対応）、quiet-relerr14（静穏・真値）、ev015（正式型・逆接続検知）、quiet-ev015（静穏・逆接続検知）、cg-var4（尾翼ダンパ・逆接続検知）、distance-win20lag01（距離・逆接続検知）、quiet-ev015-exact（静穏・逆接続検知）、cg-ticks8（尾翼ダンパ・頑健・逆接続検知）、cg-gatet2（尾翼ダンパ・頑健・逆接続検知）、quiet-win16（静穏・逆接続検知）、spanwise-vf91（spanwise深部・逆接続検知）、balanced-c96（均衡・逆接続検知））から選択する。各選択肢に特性・得意・苦手の説明と、同条件ベンチマーク参考値（無風／typical天候、seed 42、重心trim保持、自動尾翼のみの飛行距離）を併記する。参考値は全20種の同条件完全再飛行の実測値であり、単一表（`BundledControllerKind::benchmark_distance_m`）から表示する。制御器は尾翼だけを操作し、重心移動は全モードでパイロット操作である。選択はScreen・VR共通のSetupで行い、制御設定JSONの読込みと同じ保存経路で保持する。「制御設定JSONを読み込む」で独自の制御設定も選択できる。
 - ファイル選択: 画面のタップ・クリック、またはVRの決定操作で行う。Screenで機体を選択してからVRへ切り替える方法も使える。
 - 保存記録: 選択機体が記録と異なる場合も分析を閲覧できる。同じ機体JSONを読み込むと映像・計器の再生を利用できる。
 

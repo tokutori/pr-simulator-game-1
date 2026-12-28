@@ -778,7 +778,14 @@ fn setup(menu: &mut Menu, context: &GameUiContext<'_>) {
                     group: "controller".to_owned(),
                     group_label: "制御器".to_owned(),
                     selected: context.controller_bundled == Some(controller),
-                    description: controller.description().to_owned(),
+                    description: {
+                        let (calm, typical) = controller.benchmark_distance_m();
+                        format!(
+                            "{}。{}: 無風 {calm:.1} m／typical {typical:.1} m",
+                            controller.description(),
+                            birdman_game_format::controller::BundledControllerKind::BENCHMARK_CONDITION,
+                        )
+                    },
                 },
             },
         );
