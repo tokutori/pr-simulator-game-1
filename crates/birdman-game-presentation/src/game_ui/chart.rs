@@ -760,7 +760,7 @@ fn reference_series_labels(kind: GameUiAnalysisChart) -> &'static [&'static str]
 /// Reference curve colours by controller, with one shade per overlaid
 /// series of a multi-series chart.
 fn reference_color(reference: ReferenceController, series_index: usize) -> &'static str {
-    const PALETTES: [[&str; 4]; 9] = [
+    const PALETTES: [[&str; 4]; ReferenceController::COUNT] = [
         ["#ff5d8f", "#ff8fab", "#ffb3c6", "#ff7096"],
         ["#ffd60a", "#ffe45e", "#fff3b0", "#ffc300"],
         ["#c77dff", "#e0aaff", "#9d4edd", "#b388ff"],
@@ -769,6 +769,18 @@ fn reference_color(reference: ReferenceController, series_index: usize) -> &'sta
         ["#f4845f", "#f7a072", "#f2cc8f", "#e76f51"],
         ["#ef476f", "#f78c6b", "#ffd166", "#d90429"],
         ["#80ed99", "#57cc99", "#38a3a5", "#22577a"],
+        ["#ff9e00", "#ffbf69", "#ffd60a", "#fb8500"],
+        ["#90e0a8", "#b7e4c7", "#d8f3dc", "#40916c"],
+        ["#e63946", "#f4845f", "#ffb4a2", "#9d0208"],
+        ["#2a9d8f", "#57cc99", "#b7e4c7", "#1b4332"],
+        ["#7209b7", "#b5179e", "#f72585", "#560bad"],
+        ["#4361ee", "#4895ef", "#4cc9f0", "#3a0ca3"],
+        ["#06d6a0", "#118ab2", "#073b4c", "#ffd166"],
+        ["#8338ec", "#ff006e", "#fb5607", "#ffbe0b"],
+        ["#ffd166", "#ef476f", "#118ab2", "#073b4c"],
+        ["#118ab2", "#06d6a0", "#ffd166", "#ef476f"],
+        ["#06d6a0", "#ffd166", "#ef476f", "#118ab2"],
+        ["#ffd166", "#06d6a0", "#118ab2", "#ef476f"],
         ["#f8f9fa", "#ced4da", "#adb5bd", "#dee2e6"],
     ];
     PALETTES[reference.index()][series_index % 4]

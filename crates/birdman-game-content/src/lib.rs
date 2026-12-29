@@ -58,3 +58,63 @@ pub const AUTOPILOT_TURB212_CONTROLLER_JSON: &[u8] =
 /// (quiet1) for harsh environments.
 pub const AUTOPILOT_QUIET1_CONTROLLER_JSON: &[u8] =
     include_bytes!("../../../assets/controllers/autopilot-quiet1-v1.json");
+
+/// Original bundled analyzer survival-synthesis controller (turb231)
+/// for harsh environments, adapted to true-state observation.
+pub const AUTOPILOT_TURB231_CONTROLLER_JSON: &[u8] =
+    include_bytes!("../../../assets/controllers/autopilot-turb231-v1.json");
+
+/// Original bundled analyzer quiet-representative controller
+/// (relerr14-ev02) adapted to true-state observation.
+pub const AUTOPILOT_QUIET_RELERR14_CONTROLLER_JSON: &[u8] =
+    include_bytes!("../../../assets/controllers/autopilot-quiet-relerr14-v1.json");
+
+/// Original bundled analyzer formal balanced controller
+/// (phase2-ev015win27-holdjump) as the protection-template form.
+pub const AUTOPILOT_EV015_CONTROLLER_JSON: &[u8] =
+    include_bytes!("../../../assets/controllers/autopilot-ev015-v1.json");
+
+/// Original bundled analyzer quiet controller with the ev015
+/// reversal-FDI gate enabled.
+pub const AUTOPILOT_QUIET_EV015_CONTROLLER_JSON: &[u8] =
+    include_bytes!("../../../assets/controllers/autopilot-quiet-ev015-v1.json");
+
+/// Original bundled analyzer CG-representative tail damper with
+/// the var4 demand-variance FDI floor.
+pub const AUTOPILOT_CG_VAR4_CONTROLLER_JSON: &[u8] =
+    include_bytes!("../../../assets/controllers/autopilot-cg-var4-v1.json");
+
+/// Original bundled analyzer distance representative
+/// (d-win20lag01) as the protection-template form.
+pub const AUTOPILOT_DISTANCE_WIN20LAG01_CONTROLLER_JSON: &[u8] =
+    include_bytes!("../../../assets/controllers/autopilot-distance-win20lag01-v1.json");
+
+/// Original bundled analyzer quiet representative q-ev015 with
+/// the detector gate exactly as measured.
+pub const AUTOPILOT_QUIET_EV015_EXACT_CONTROLLER_JSON: &[u8] =
+    include_bytes!("../../../assets/controllers/autopilot-quiet-ev015-exact-v1.json");
+
+/// Original bundled analyzer CG robust candidate amp05trap
+/// ticks8 tail damper with the window-1.8 s var4 FDI floor.
+pub const AUTOPILOT_CG_TICKS8_CONTROLLER_JSON: &[u8] =
+    include_bytes!("../../../assets/controllers/autopilot-cg-ticks8-v1.json");
+
+/// Original bundled analyzer CG robust candidate gateT2 tail
+/// damper with the evidence-0.15 s, window-2.0 s var4 FDI floor.
+pub const AUTOPILOT_CG_GATET2_CONTROLLER_JSON: &[u8] =
+    include_bytes!("../../../assets/controllers/autopilot-cg-gatet2-v1.json");
+
+/// Original bundled analyzer quiet representative candidate
+/// q-win16 with the evidence-0.15 s, window-1.6 s var4 FDI floor.
+pub const AUTOPILOT_QUIET_WIN16_CONTROLLER_JSON: &[u8] =
+    include_bytes!("../../../assets/controllers/autopilot-quiet-win16-v1.json");
+
+/// Original bundled analyzer spanwise deep successor
+/// vf91+kbank025 transferable elements on the ev015 form.
+pub const AUTOPILOT_SPANWISE_VF91_CONTROLLER_JSON: &[u8] =
+    include_bytes!("../../../assets/controllers/autopilot-spanwise-vf91-v1.json");
+
+/// Original bundled analyzer balanced survivor c96k275rtau025
+/// transferable elements on the ev015 form.
+pub const AUTOPILOT_BALANCED_C96_CONTROLLER_JSON: &[u8] =
+    include_bytes!("../../../assets/controllers/autopilot-balanced-c96-v1.json");

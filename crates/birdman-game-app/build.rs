@@ -74,6 +74,18 @@ fn main() {
         workspace_dir.join("assets/controllers/autopilot-dob-v1.json"),
         workspace_dir.join("assets/controllers/autopilot-turb212-v1.json"),
         workspace_dir.join("assets/controllers/autopilot-quiet1-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-turb231-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-quiet-relerr14-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-ev015-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-quiet-ev015-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-cg-var4-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-distance-win20lag01-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-quiet-ev015-exact-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-cg-ticks8-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-cg-gatet2-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-quiet-win16-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-spanwise-vf91-v1.json"),
+        workspace_dir.join("assets/controllers/autopilot-balanced-c96-v1.json"),
         aircraft_asset,
     ];
     scenario_files.extend(rust_sources(&workspace_dir, &content_source));

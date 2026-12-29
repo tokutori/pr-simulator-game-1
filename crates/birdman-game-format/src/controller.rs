@@ -3,9 +3,10 @@
 use alloc::{format, string::String, vec::Vec};
 use birdman_game_core::{
     AnalyzerAutopilotAlphaGuard, AnalyzerAutopilotFlare, AnalyzerAutopilotInnerLoop,
-    AnalyzerAutopilotOuterLoop, AnalyzerAutopilotParams, AnalyzerAutopilotSchedule,
-    AnalyzerAutopilotTrim, AnalyzerHeadingHoldParams, ControllerReference, PidConfig,
-    PitchController, TailAngleOfAttackGuard, TailControlError, TailControlProfile, YawController,
+    AnalyzerAutopilotOuterLoop, AnalyzerAutopilotParams, AnalyzerAutopilotProtection,
+    AnalyzerAutopilotSchedule, AnalyzerAutopilotTrim, AnalyzerHeadingHoldParams,
+    AnalyzerReversalFdi, ControllerReference, PidConfig, PitchController, TailAngleOfAttackGuard,
+    TailControlError, TailControlProfile, YawController,
 };
 use serde::{Deserialize, Serialize};
 
@@ -53,11 +54,133 @@ pub enum BundledControllerKind {
     /// lineage, with the established heading gain for true-heading
     /// observation.
     AutopilotQuiet1,
+    /// Analyzer survival synthesis (turb231-rud005-rtau05-hest1)
+    /// adapted to true-state observation: the transferable element
+    /// is the fast MacCready estimate (tau 0.8 s) on the turb212
+    /// protection package. The heading-fusion and vertical-wind
+    /// estimators and the soft heading hold price sensor heading
+    /// error, which the built-in template does not observe, so the
+    /// established heading gain 0.6 is kept as for turb212.
+    AutopilotTurb231,
+    /// Analyzer quiet representative (relerr14-ev02, stage 51 C)
+    /// adapted to true-state observation: the transferable element
+    /// is the capped alpha guard (gcap03) on the quiet lineage; the
+    /// ev02 reversal-FDI element and the guard-cap release price
+    /// sensor error, so the protection block explicitly disables
+    /// the FDI and the heading gain is retuned for truth to 1.0
+    /// (stage 52 C sweep on the formal law).
+    AutopilotQuietRelerr14,
+    /// Analyzer formal balanced law (phase2-ev015win27-holdjump,
+    /// stage 52 A) adapted to true-state observation as the plan-2
+    /// protection-template form: the turb231 truth document plus
+    /// the ev015 reversal FDI enabled and heading gain 1.0. Truth
+    /// flights are identical to the FDI-off form in every weather
+    /// (stage 53/54); the FDI prices the reversed-elevator fault
+    /// of the sensor configuration.
+    AutopilotEv015,
+    /// Analyzer quiet representative with the ev015 gate
+    /// (q-ev015, stage 53 D) as the plan-2 protection-template
+    /// form: the quiet-relerr14 truth document with the reversal
+    /// FDI enabled at the 0.15 s evidence floor.
+    AutopilotQuietEv015,
+    /// Analyzer CG representative tail element (sched90 damper
+    /// with the ev02win27var4 detector gate, stage 52 F/53 F)
+    /// adapted to true-state observation: only the tail damper
+    /// (pitch-rate gain 0.2 s, attitude assist 0.08, command slew
+    /// 0.0349 rad/s) and the var4 demand-variance FDI floor
+    /// transfer; the pilot centre-of-gravity schedule that carries
+    /// the CG division is pilot-operated in the game, so this
+    /// document automates no speed, flare or centre of gravity.
+    AutopilotCgVar4,
+    /// Analyzer distance representative (d-win20lag01, stage 55 B:
+    /// slew015-guardkq-cruise875-ksink023 law behind the
+    /// ev02win20lag01-holdjump detector gate) adapted to true-state
+    /// observation as the plan-2 protection-template form: cruise
+    /// 8.75 m/s, sink gain 0.23, capped alpha guard, MacCready
+    /// speed-to-fly, reversal FDI at the ev02 floor with window
+    /// 2.0 s and the var4 demand-variance floor, heading gain 1.0.
+    /// The q_dot lag 0.1 s and heading estimator price sensor error
+    /// and have no template field. Premised on a correctly placed
+    /// centre of gravity.
+    AutopilotDistanceWin20Lag01,
+    /// Analyzer quiet representative q-ev015 (stage 55 B) with the
+    /// detector gate exactly as measured (evidence floor 0.15 s,
+    /// window 1.5 s, phase mode 0, demand-variance floor
+    /// 4e-4 rad2, hold-aware jump), as the plan-2
+    /// protection-template form. The stage54 quiet-ev015 document
+    /// (window 2.7 s, phase mode 2, no variance floor) is preserved
+    /// unchanged.
+    AutopilotQuietEv015Exact,
+    /// Analyzer CG robust candidate amp05trap ticks8 (stage 55 D:
+    /// sched90 damper behind the settle-probe gate, amplitude
+    /// 0.05 rad, signature 8 ticks, window 1.8 s) adapted to
+    /// true-state observation: only the tail damper and the
+    /// window-1.8 s var4-floor reversal FDI transfer; the probe
+    /// injection and the pilot centre-of-gravity schedule do not,
+    /// so this document automates no speed, flare, heading hold or
+    /// centre of gravity. The cg-var4 document is preserved.
+    AutopilotCgTicks8,
+    /// Analyzer CG robust candidate gateT2 (stage 56 D, confirmed
+    /// on independent sets in stage 57 B: the ticks8 sched90
+    /// damper behind the settle-probe gate with evidence start
+    /// 0.15 s, window 2.0 s and q_dot lag 0.1 s) adapted to
+    /// true-state observation as the plan-2 protection-template
+    /// form: only the tail damper and the evidence-0.15 s,
+    /// window-2.0 s var4-floor reversal FDI transfer; the q_dot
+    /// lag, probe injection and pilot centre-of-gravity schedule
+    /// do not, so this document automates no speed, flare,
+    /// heading hold or centre of gravity. The cg-ticks8 and
+    /// cg-var4 documents are preserved; win27lag01 differs from
+    /// cg-var4 only in q_dot lag and is not bundled separately.
+    AutopilotCgGateT2,
+    /// Analyzer quiet representative candidate q-win16 (stage 59 C:
+    /// relerr14 quiet law behind the ev015win16lag01thr17 detector
+    /// gate, evidence floor 0.15 s, window 1.6 s, phase mode 0,
+    /// demand-variance floor 4e-4 rad2, hold-aware jump, early
+    /// threshold 1.7, q_dot lag 0.1 s) adapted to true-state
+    /// observation as the plan-2 protection-template form: the
+    /// quiet-ev015-exact document with window 1.6 s. The early
+    /// threshold and q_dot lag price sensor error and have no
+    /// template field. The quiet-ev015-exact and quiet-ev015
+    /// documents are preserved unchanged; the CG representative
+    /// candidate lag02 differs from cg-var4 only in q_dot lag
+    /// (0.2 s) and is not bundled separately. The CG
+    /// representative candidate lag026 (stage 61 B, q_dot lag
+    /// 0.26 s) likewise differs from cg-var4 only in q_dot lag
+    /// and is not bundled separately (stage 62 D).
+    AutopilotQuietWin16,
+    /// Analyzer spanwise deep successor vf91+kbank025 (stage
+    /// 61 E: cruise 10.0 m/s, speed floor 9.1 m/s, rudder
+    /// heading gain 2.75, bank gain -0.25, rudder tau 0.1 s,
+    /// disturbance-observer limit 0.17, deadband and adapt
+    /// limit, heading estimator, settle probe) adapted to
+    /// true-state observation as the plan-2 protection-template
+    /// form: the ev015 document with cruise offset for
+    /// 10.0 m/s, speed floor 9.1 m/s, heading gain 2.75,
+    /// rudder tau 0.1 s and disturbance limit 0.17 rad. The
+    /// bank gain, deadband, adapt, estimator and probe have
+    /// no template field and do not transfer, so the
+    /// spanwise/crosswind sensor efficacy of the measured
+    /// form is unverified in this document. The ev015 and
+    /// turb231 documents are preserved unchanged.
+    AutopilotSpanwiseVf91,
+    /// Analyzer balanced survivor c96k275rtau025 (stage 63 E:
+    /// cruise 9.6 m/s, rudder heading gain 2.75, rudder tau
+    /// 0.25 s on the turb231 lineage) adapted to true-state
+    /// observation as the plan-2 protection-template form: the
+    /// ev015 document with cruise offset for 9.6 m/s, heading
+    /// gain 2.75 and rudder tau 0.25 s, ev015 reversal FDI
+    /// retained. The dobadapt, probe, settle, amp065,
+    /// holdjump and estimator elements have no template field
+    /// and do not transfer, so sensor efficacy of the measured
+    /// form is unverified in this document. The ev015 and
+    /// spanwise-vf91 documents are preserved unchanged.
+    AutopilotBalancedC96,
 }
 
 impl BundledControllerKind {
     /// Every bundled controller in Setup presentation order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 20] = [
         Self::DefaultRate,
         Self::AutopilotSlew010,
         Self::AutopilotExp06G0110,
@@ -66,6 +189,18 @@ impl BundledControllerKind {
         Self::AutopilotDob,
         Self::AutopilotTurb212,
         Self::AutopilotQuiet1,
+        Self::AutopilotTurb231,
+        Self::AutopilotQuietRelerr14,
+        Self::AutopilotEv015,
+        Self::AutopilotQuietEv015,
+        Self::AutopilotCgVar4,
+        Self::AutopilotDistanceWin20Lag01,
+        Self::AutopilotQuietEv015Exact,
+        Self::AutopilotCgTicks8,
+        Self::AutopilotCgGateT2,
+        Self::AutopilotQuietWin16,
+        Self::AutopilotSpanwiseVf91,
+        Self::AutopilotBalancedC96,
     ];
 
     /// Stable controller identifier declared by the bundled document.
@@ -79,6 +214,18 @@ impl BundledControllerKind {
             Self::AutopilotDob => "autopilot-dob-v1",
             Self::AutopilotTurb212 => "autopilot-turb212-v1",
             Self::AutopilotQuiet1 => "autopilot-quiet1-v1",
+            Self::AutopilotTurb231 => "autopilot-turb231-v1",
+            Self::AutopilotQuietRelerr14 => "autopilot-quiet-relerr14-v1",
+            Self::AutopilotEv015 => "autopilot-ev015-v1",
+            Self::AutopilotQuietEv015 => "autopilot-quiet-ev015-v1",
+            Self::AutopilotCgVar4 => "autopilot-cg-var4-v1",
+            Self::AutopilotDistanceWin20Lag01 => "autopilot-distance-win20lag01-v1",
+            Self::AutopilotQuietEv015Exact => "autopilot-quiet-ev015-exact-v1",
+            Self::AutopilotCgTicks8 => "autopilot-cg-ticks8-v1",
+            Self::AutopilotCgGateT2 => "autopilot-cg-gatet2-v1",
+            Self::AutopilotQuietWin16 => "autopilot-quiet-win16-v1",
+            Self::AutopilotSpanwiseVf91 => "autopilot-spanwise-vf91-v1",
+            Self::AutopilotBalancedC96 => "autopilot-balanced-c96-v1",
         }
     }
 
@@ -93,6 +240,18 @@ impl BundledControllerKind {
             Self::AutopilotDob => "autopilot-dob",
             Self::AutopilotTurb212 => "autopilot-turb212",
             Self::AutopilotQuiet1 => "autopilot-quiet1",
+            Self::AutopilotTurb231 => "autopilot-turb231",
+            Self::AutopilotQuietRelerr14 => "autopilot-quiet-relerr14",
+            Self::AutopilotEv015 => "autopilot-ev015",
+            Self::AutopilotQuietEv015 => "autopilot-quiet-ev015",
+            Self::AutopilotCgVar4 => "autopilot-cg-var4",
+            Self::AutopilotDistanceWin20Lag01 => "autopilot-distance-win20lag01",
+            Self::AutopilotQuietEv015Exact => "autopilot-quiet-ev015-exact",
+            Self::AutopilotCgTicks8 => "autopilot-cg-ticks8",
+            Self::AutopilotCgGateT2 => "autopilot-cg-gatet2",
+            Self::AutopilotQuietWin16 => "autopilot-quiet-win16",
+            Self::AutopilotSpanwiseVf91 => "autopilot-spanwise-vf91",
+            Self::AutopilotBalancedC96 => "autopilot-balanced-c96",
         }
     }
 
@@ -109,24 +268,128 @@ impl BundledControllerKind {
             Self::AutopilotDob => "オートパイロット dob（重心ずれ）",
             Self::AutopilotTurb212 => "オートパイロット turb212（頑健）",
             Self::AutopilotQuiet1 => "オートパイロット quiet1（静穏・頑健）",
+            Self::AutopilotTurb231 => "オートパイロット turb231（頑健・ガスト対応）",
+            Self::AutopilotQuietRelerr14 => "オートパイロット quiet-relerr14（静穏・真値）",
+            Self::AutopilotEv015 => "オートパイロット ev015（正式型・逆接続検知）",
+            Self::AutopilotQuietEv015 => "オートパイロット quiet-ev015（静穏・逆接続検知）",
+            Self::AutopilotCgVar4 => "オートパイロット cg-var4（尾翼ダンパ・逆接続検知）",
+            Self::AutopilotDistanceWin20Lag01 => {
+                "オートパイロット distance-win20lag01（距離・逆接続検知）"
+            }
+            Self::AutopilotQuietEv015Exact => {
+                "オートパイロット quiet-ev015-exact（静穏・逆接続検知）"
+            }
+            Self::AutopilotCgTicks8 => "オートパイロット cg-ticks8（尾翼ダンパ・頑健・逆接続検知）",
+            Self::AutopilotCgGateT2 => "オートパイロット cg-gatet2（尾翼ダンパ・頑健・逆接続検知）",
+            Self::AutopilotQuietWin16 => "オートパイロット quiet-win16（静穏・逆接続検知）",
+            Self::AutopilotSpanwiseVf91 => {
+                "オートパイロット spanwise-vf91（spanwise深部・逆接続検知）"
+            }
+            Self::AutopilotBalancedC96 => "オートパイロット balanced-c96（均衡・逆接続検知）",
         }
     }
 
-    /// One-line presentation description of the design premise.
+    /// One-line presentation description: character, strength and
+    /// weakness. Every controller moves only the tail surfaces; the
+    /// pilot position (centre of gravity) is always pilot-operated.
     pub const fn description(self) -> &'static str {
         match self {
-            Self::DefaultRate => "角速度フィードバック",
-            Self::AutopilotSlew010 => "速度・フレア自動制御、指令速度制限0.10 rad/s",
-            Self::AutopilotExp06G0110 => "指数減衰参照追従、迎角ガード0.110 rad",
+            Self::DefaultRate => {
+                "角速度だけの素直な減衰。速度・フレアは自動化されず、距離と失速余裕はパイロット次第。尾翼のみ操作し、重心はパイロット操作"
+            }
+            Self::AutopilotSlew010 => {
+                "速度・フレア自動で穏やかな均衡型。厳しい環境向けの保護は最小限。尾翼のみ操作し、重心はパイロット操作"
+            }
+            Self::AutopilotExp06G0110 => {
+                "指数減衰で滑らかに姿勢へ接近し失速余裕に寄せた型。距離は控えめ。尾翼のみ操作し、重心はパイロット操作"
+            }
             Self::AutopilotGuardKqCruise87 => {
-                "重心が正しい前提の距離指向、巡航8.7 m/s、MacCready速度調整"
+                "重心が合えば距離最優先。重心ずれと厳しい環境には弱い。尾翼のみ操作し、重心はパイロット操作"
             }
             Self::AutopilotCruise87Slew009Flare05 => {
-                "重心が正しい前提の静穏指向、巡航8.7 m/s、全帯域振動抑制"
+                "重心が合えば全帯域で最も静穏。重心ずれには弱い。尾翼のみ操作し、重心はパイロット操作"
             }
-            Self::AutopilotDob => "外乱推定で未知の重心ずれを吸収する",
-            Self::AutopilotTurb212 => "厳しい環境向けの保護一式と方位保持",
-            Self::AutopilotQuiet1 => "指数減衰の静穏内側ループに厳環境向け保護一式",
+            Self::AutopilotDob => {
+                "未知の重心ずれを外乱推定で吸収する。距離と静穏性は中庸。尾翼のみ操作し、重心はパイロット操作"
+            }
+            Self::AutopilotTurb212 => {
+                "厳しい環境向けの保護一式。穏やかな条件では距離・静穏で劣る。尾翼のみ操作し、重心はパイロット操作"
+            }
+            Self::AutopilotQuiet1 => {
+                "厳環境保護に静穏な内側ループを併せ、舵移動が少ない。距離は控えめ。尾翼のみ操作し、重心はパイロット操作"
+            }
+            Self::AutopilotTurb231 => {
+                "turb212系で下降流・ガストへの速度調整が速い。穏やかな条件の距離は控えめ。尾翼のみ操作し、重心はパイロット操作"
+            }
+            Self::AutopilotQuietRelerr14 => {
+                "静穏代表の真値適応形で舵移動が少なく失速余裕に寄せる。重心ずれと厳しい環境には弱い。尾翼のみ操作し、重心はパイロット操作"
+            }
+            Self::AutopilotEv015 => {
+                "正式均衡型の真値適応形で厳しい環境と下降流に強く、昇降舵逆接続を検知して反転する。穏やかな条件の距離は控えめで誤検知の残存がある。尾翼のみ操作し、重心はパイロット操作"
+            }
+            Self::AutopilotQuietEv015 => {
+                "静穏代表へ逆接続検知を加えた形で舵移動が少なく失速余裕に寄せる。重心ずれと厳しい環境には弱い。尾翼のみ操作し、重心はパイロット操作"
+            }
+            Self::AutopilotCgVar4 => {
+                "重心部門代表win27lag01・代表候補lag02・lag026と真値で同一の尾翼ダンパだけで振動を抑え舵移動が極めて少なく、昇降舵逆接続を検知して反転する。速度・フレア・方位保持・重心移動は自動化されず距離はパイロットの重心操作次第。尾翼のみ操作し、重心はパイロット操作"
+            }
+            Self::AutopilotDistanceWin20Lag01 => {
+                "距離代表の真値適応形で重心が合えば距離最優先、昇降舵逆接続を検知して反転する。重心ずれと厳しい環境には弱い。尾翼のみ操作し、重心はパイロット操作"
+            }
+            Self::AutopilotQuietEv015Exact => {
+                "静穏代表の逆接続検知ゲートを測定値どおりに持つ形で舵移動が少なく失速余裕に寄せる。重心ずれと厳しい環境には弱い。尾翼のみ操作し、重心はパイロット操作"
+            }
+            Self::AutopilotCgTicks8 => {
+                "重心部門の頑健候補の尾翼ダンパだけで振動を抑え舵移動が極めて少なく、昇降舵逆接続を検知して反転する。速度・フレア・方位保持・重心移動は自動化されず距離はパイロットの重心操作次第。尾翼のみ操作し、重心はパイロット操作"
+            }
+            Self::AutopilotCgGateT2 => {
+                "重心部門の頑健候補gateT2の尾翼ダンパだけで振動を抑え舵移動が極めて少なく、昇降舵逆接続を検知して反転する。速度・フレア・方位保持・重心移動は自動化されず距離はパイロットの重心操作次第。尾翼のみ操作し、重心はパイロット操作"
+            }
+            Self::AutopilotQuietWin16 => {
+                "静穏代表候補q-win16の逆接続検知ゲート（窓1.6 s）を持つ形で舵移動が少なく失速余裕に寄せる。重心ずれと厳しい環境には弱い。尾翼のみ操作し、重心はパイロット操作"
+            }
+            Self::AutopilotSpanwiseVf91 => {
+                "spanwise深部後継vf91+kbank025の転移可能要素（巡航10.0 m/s・速度下限9.1 m/s・方位gain2.75・方向舵時定数0.1 s・外乱推定0.17 rad）を持つ真値適応形で距離が伸び舵移動が少なく、昇降舵逆接続を検知して反転する。bank項・推定器・探査は持ち込まず、センサー・横風深部での効能は未検証。尾翼のみ操作し、重心はパイロット操作"
+            }
+            Self::AutopilotBalancedC96 => {
+                "均衡代表候補c96k275rtau025の転移可能要素（巡航9.6 m/s・方位gain2.75・方向舵時定数0.25 s）を持つ真値適応形でev015より距離が伸び舵移動が少なく、昇降舵逆接続を検知して反転する。適応・探査・推定器は持ち込まず、センサーでの効能は未検証。尾翼のみ操作し、重心はパイロット操作"
+            }
+        }
+    }
+
+    /// Reference benchmark condition shared by every bundled
+    /// controller: same aircraft, seed 42, pilot position held at
+    /// trim, automatic tail control only.
+    pub const BENCHMARK_CONDITION: &'static str =
+        "参考値: 無風／typical天候、seed 42、重心trim保持、自動尾翼のみ";
+
+    /// Measured reference flight distance in metres under
+    /// [`Self::BENCHMARK_CONDITION`], as `(calm, typical)`.
+    /// Single derivation table for the selection screen; values are
+    /// the stage77 full reflight of all 20 bundled controllers
+    /// under identical conditions.
+    pub const fn benchmark_distance_m(self) -> (f64, f64) {
+        match self {
+            Self::DefaultRate => (391.1, 298.8),
+            Self::AutopilotSlew010 => (541.1, 400.4),
+            Self::AutopilotExp06G0110 => (537.9, 399.0),
+            Self::AutopilotGuardKqCruise87 => (528.7, 399.0),
+            Self::AutopilotCruise87Slew009Flare05 => (525.6, 396.5),
+            Self::AutopilotDob => (541.2, 400.6),
+            Self::AutopilotTurb212 => (523.7, 397.1),
+            Self::AutopilotQuiet1 => (524.1, 395.5),
+            Self::AutopilotTurb231 => (523.7, 397.1),
+            Self::AutopilotQuietRelerr14 => (525.6, 396.5),
+            Self::AutopilotEv015 => (523.7, 397.2),
+            Self::AutopilotQuietEv015 => (525.6, 396.5),
+            Self::AutopilotCgVar4 => (423.0, 322.2),
+            Self::AutopilotDistanceWin20Lag01 => (529.5, 399.2),
+            Self::AutopilotQuietEv015Exact => (525.6, 396.5),
+            Self::AutopilotCgTicks8 => (423.0, 322.2),
+            Self::AutopilotCgGateT2 => (423.0, 322.2),
+            Self::AutopilotQuietWin16 => (525.6, 396.5),
+            Self::AutopilotSpanwiseVf91 => (537.9, 402.0),
+            Self::AutopilotBalancedC96 => (541.1, 401.9),
         }
     }
 }
@@ -268,6 +531,71 @@ pub struct AnalyzerAutopilotDocument {
     pub flare: AnalyzerAutopilotFlareDocument,
     /// Alpha-guard floor.
     pub alpha_guard: AnalyzerAutopilotAlphaGuardDocument,
+    /// Selectable protection package. Omitted documents keep the
+    /// legacy true-state behaviour (guard and speed floor on,
+    /// reversal FDI off); a sensor-observation document enables
+    /// the FDI gate explicitly.
+    #[serde(default)]
+    pub protection: AnalyzerAutopilotProtectionDocument,
+}
+
+/// JSON-selectable protection package of the analyzer autopilot.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct AnalyzerAutopilotProtectionDocument {
+    /// Apply the alpha-guard elevator floor.
+    pub alpha_guard_enabled: bool,
+    /// Apply the cruise-band speed-floor reduction.
+    pub speed_floor_enabled: bool,
+    /// Elevator-reversal fault detection gate.
+    pub reversal_fdi: AnalyzerReversalFdiDocument,
+}
+
+impl Default for AnalyzerAutopilotProtectionDocument {
+    fn default() -> Self {
+        Self {
+            alpha_guard_enabled: true,
+            speed_floor_enabled: true,
+            reversal_fdi: AnalyzerReversalFdiDocument::default(),
+        }
+    }
+}
+
+/// Elevator-reversal FDI gate; parameter vocabulary mirrors the
+/// analyzer detector gate (evidence floor, window, phase mode,
+/// hold-aware jump). Disabled by default: the bundled template
+/// observes true state, where no reversal fault exists.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct AnalyzerReversalFdiDocument {
+    /// Whether reversal detection runs.
+    pub enabled: bool,
+    /// Seconds before evidence counts (analyzer ev02 = 0.2).
+    pub evidence_floor_seconds: f64,
+    /// Detection window in seconds (analyzer win27 = 2.7).
+    pub window_seconds: f64,
+    /// 0 = sign evidence, 2 = phase-consistent evidence.
+    pub phase_mode: u8,
+    /// Keep evidence across demand holds.
+    pub hold_aware_jump: bool,
+    /// Minimum demand variance in rad^2 (analyzer var4 = 4e-4);
+    /// zero disables the floor, the legacy behaviour.
+    pub min_demand_variance_rad2: f64,
+}
+
+impl Default for AnalyzerReversalFdiDocument {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            evidence_floor_seconds: 0.2,
+            window_seconds: 2.7,
+            phase_mode: 2,
+            hold_aware_jump: true,
+            min_demand_variance_rad2: 0.0,
+        }
+    }
 }
 
 /// Commanded-speed schedule of the analyzer autopilot.
@@ -534,6 +862,18 @@ impl AnalyzerAutopilotDocument {
                 floor_cap_rad: self.alpha_guard.floor_cap_rad,
                 pitch_floor_rad: self.alpha_guard.pitch_floor_rad,
                 pitch_floor_launch_rad: self.alpha_guard.pitch_floor_launch_rad,
+            },
+            protection: AnalyzerAutopilotProtection {
+                alpha_guard_enabled: self.protection.alpha_guard_enabled,
+                speed_floor_enabled: self.protection.speed_floor_enabled,
+                reversal_fdi: AnalyzerReversalFdi {
+                    enabled: self.protection.reversal_fdi.enabled,
+                    evidence_floor_seconds: self.protection.reversal_fdi.evidence_floor_seconds,
+                    window_seconds: self.protection.reversal_fdi.window_seconds,
+                    phase_mode: self.protection.reversal_fdi.phase_mode,
+                    hold_aware_jump: self.protection.reversal_fdi.hold_aware_jump,
+                    min_demand_variance_rad2: self.protection.reversal_fdi.min_demand_variance_rad2,
+                },
             },
         }
     }
@@ -846,6 +1186,43 @@ impl AnalyzerAutopilotDocument {
                 "/pitch/autopilot/schedule/cruise_offset_mps",
                 self.schedule.cruise_offset_mps,
                 "target speed plus cruise offset is positive",
+            );
+        }
+        let fdi = self.protection.reversal_fdi;
+        if !fdi.evidence_floor_seconds.is_finite() || fdi.evidence_floor_seconds < 0.0 {
+            issue(
+                issues,
+                C,
+                "/pitch/autopilot/protection/reversal_fdi/evidence_floor_seconds",
+                fdi.evidence_floor_seconds,
+                "finite nonnegative value",
+            );
+        }
+        if !fdi.window_seconds.is_finite() || fdi.window_seconds <= fdi.evidence_floor_seconds {
+            issue(
+                issues,
+                C,
+                "/pitch/autopilot/protection/reversal_fdi/window_seconds",
+                fdi.window_seconds,
+                "finite value above the evidence floor",
+            );
+        }
+        if !fdi.min_demand_variance_rad2.is_finite() || fdi.min_demand_variance_rad2 < 0.0 {
+            issue(
+                issues,
+                C,
+                "/pitch/autopilot/protection/reversal_fdi/min_demand_variance_rad2",
+                fdi.min_demand_variance_rad2,
+                "finite nonnegative value",
+            );
+        }
+        if fdi.phase_mode > 2 {
+            issue(
+                issues,
+                C,
+                "/pitch/autopilot/protection/reversal_fdi/phase_mode",
+                f64::from(fdi.phase_mode),
+                "phase mode in [0, 2]",
             );
         }
     }
@@ -1790,6 +2167,63 @@ mod tests {
                 BundledControllerKind::AutopilotQuiet1,
                 include_bytes!("../../../assets/controllers/autopilot-quiet1-v1.json").as_slice(),
             ),
+            (
+                BundledControllerKind::AutopilotTurb231,
+                include_bytes!("../../../assets/controllers/autopilot-turb231-v1.json").as_slice(),
+            ),
+            (
+                BundledControllerKind::AutopilotQuietRelerr14,
+                include_bytes!("../../../assets/controllers/autopilot-quiet-relerr14-v1.json")
+                    .as_slice(),
+            ),
+            (
+                BundledControllerKind::AutopilotEv015,
+                include_bytes!("../../../assets/controllers/autopilot-ev015-v1.json").as_slice(),
+            ),
+            (
+                BundledControllerKind::AutopilotQuietEv015,
+                include_bytes!("../../../assets/controllers/autopilot-quiet-ev015-v1.json")
+                    .as_slice(),
+            ),
+            (
+                BundledControllerKind::AutopilotCgVar4,
+                include_bytes!("../../../assets/controllers/autopilot-cg-var4-v1.json").as_slice(),
+            ),
+            (
+                BundledControllerKind::AutopilotDistanceWin20Lag01,
+                include_bytes!("../../../assets/controllers/autopilot-distance-win20lag01-v1.json")
+                    .as_slice(),
+            ),
+            (
+                BundledControllerKind::AutopilotQuietEv015Exact,
+                include_bytes!("../../../assets/controllers/autopilot-quiet-ev015-exact-v1.json")
+                    .as_slice(),
+            ),
+            (
+                BundledControllerKind::AutopilotCgTicks8,
+                include_bytes!("../../../assets/controllers/autopilot-cg-ticks8-v1.json")
+                    .as_slice(),
+            ),
+            (
+                BundledControllerKind::AutopilotCgGateT2,
+                include_bytes!("../../../assets/controllers/autopilot-cg-gatet2-v1.json")
+                    .as_slice(),
+            ),
+            (
+                BundledControllerKind::AutopilotQuietWin16,
+                include_bytes!("../../../assets/controllers/autopilot-quiet-win16-v1.json")
+                    .as_slice(),
+            ),
+            (
+                BundledControllerKind::AutopilotSpanwiseVf91,
+                include_bytes!("../../../assets/controllers/autopilot-spanwise-vf91-v1.json")
+                    .as_slice(),
+            ),
+            (
+                BundledControllerKind::AutopilotBalancedC96,
+                include_bytes!("../../../assets/controllers/autopilot-balanced-c96-v1.json")
+                    .as_slice(),
+            ),
         ] {
             let document = ControllerDocument::decode_json(bytes).unwrap();
             assert_eq!(document.controller_id, kind.controller_id(), "{kind:?}");
@@ -1835,6 +2269,7 @@ mod tests {
         for bytes in [
             include_bytes!("../../../assets/controllers/autopilot-turb212-v1.json").as_slice(),
             include_bytes!("../../../assets/controllers/autopilot-quiet1-v1.json").as_slice(),
+            include_bytes!("../../../assets/controllers/autopilot-turb231-v1.json").as_slice(),
         ] {
             let document = ControllerDocument::decode_json(bytes).unwrap();
             let YawControllerDocument::AnalyzerHeadingHold {
@@ -1848,6 +2283,18 @@ mod tests {
             assert_eq!(heading_gain, 0.6);
             assert_eq!(rudder_tau_seconds, 0.0);
         }
+        // The turb231 synthesis document differs from turb212 only in
+        // the fast MacCready estimate: the heading-fusion and
+        // vertical-wind estimators price sensor error that the
+        // true-state template does not observe.
+        let turb231 = ControllerDocument::decode_json(include_bytes!(
+            "../../../assets/controllers/autopilot-turb231-v1.json"
+        ))
+        .unwrap();
+        let PitchControllerDocument::AnalyzerAutopilot { autopilot } = turb231.pitch else {
+            panic!("turb231 pitch template");
+        };
+        assert_eq!(autopilot.outer.maccready_tau_seconds, 0.8);
         // Documents written before the protection fields existed keep
         // decoding with the established behaviour as defaults.
         let legacy = ControllerDocument::decode_json(include_bytes!(
@@ -1860,6 +2307,208 @@ mod tests {
         assert_eq!(autopilot.trim.disturbance_limit_rad, 0.0);
         assert_eq!(autopilot.alpha_guard.pitch_floor_rad, -1.0);
         assert_eq!(autopilot.outer.maccready_gain, 0.0);
+    }
+
+    #[test]
+    fn protection_block_defaults_to_legacy_and_selects_sensor_fdi() {
+        // Omitted protection block (every pre-existing document):
+        // legacy true-state behaviour, FDI off.
+        let legacy = ControllerDocument::decode_json(include_bytes!(
+            "../../../assets/controllers/autopilot-turb231-v1.json"
+        ))
+        .unwrap();
+        let PitchControllerDocument::AnalyzerAutopilot { autopilot } = legacy.pitch else {
+            panic!("turb231 pitch template");
+        };
+        assert_eq!(
+            autopilot.protection,
+            AnalyzerAutopilotProtectionDocument::default()
+        );
+        assert_eq!(
+            autopilot.core_params().protection,
+            AnalyzerAutopilotProtection::LEGACY
+        );
+        // Bundled quiet-relerr14 carries the explicit truth
+        // configuration, identical in effect to the legacy default
+        // (plan 1 = same document without the block; plan 2 = the
+        // block selecting it).
+        let quiet = ControllerDocument::decode_json(include_bytes!(
+            "../../../assets/controllers/autopilot-quiet-relerr14-v1.json"
+        ))
+        .unwrap();
+        let PitchControllerDocument::AnalyzerAutopilot { autopilot } = quiet.pitch else {
+            panic!("quiet pitch template");
+        };
+        assert_eq!(autopilot.alpha_guard.floor_cap_rad, 0.03);
+        assert!(!autopilot.protection.reversal_fdi.enabled);
+        assert_eq!(
+            autopilot.protection.reversal_fdi.evidence_floor_seconds,
+            0.2
+        );
+        assert_eq!(autopilot.protection.reversal_fdi.window_seconds, 2.7);
+        assert_eq!(
+            autopilot.core_params().protection,
+            AnalyzerAutopilotProtection::LEGACY
+        );
+        // Sensor configuration: FDI enabled at ev01/ev015/ev02
+        // evidence floors decodes and validates; a window at or
+        // below the floor and a bad phase mode are collected as
+        // issues with stable paths.
+        for evidence_floor_seconds in [0.1, 0.15, 0.2] {
+            let mut sensor = quiet.clone();
+            let PitchControllerDocument::AnalyzerAutopilot { autopilot } = &mut sensor.pitch else {
+                panic!("quiet pitch template");
+            };
+            autopilot.protection.reversal_fdi.enabled = true;
+            autopilot.protection.reversal_fdi.evidence_floor_seconds = evidence_floor_seconds;
+            sensor.validate().unwrap();
+        }
+        let mut bad = quiet.clone();
+        let PitchControllerDocument::AnalyzerAutopilot { autopilot } = &mut bad.pitch else {
+            panic!("quiet pitch template");
+        };
+        autopilot.protection.reversal_fdi.window_seconds = 0.2;
+        autopilot.protection.reversal_fdi.phase_mode = 3;
+        let issues = bad.validation_issues();
+        assert!(
+            issues.iter().any(
+                |issue| issue.path == "/pitch/autopilot/protection/reversal_fdi/window_seconds"
+            ),
+            "{issues:?}"
+        );
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.path == "/pitch/autopilot/protection/reversal_fdi/phase_mode"),
+            "{issues:?}"
+        );
+        // Stage 54 plan-2 bundled forms: ev015 and quiet-ev015
+        // enable the FDI at the 0.15 s floor; cg-var4 enables it
+        // at ev02 with the var4 demand-variance floor and no
+        // alpha/speed protection (tail damper only).
+        for (bytes, evidence, variance) in [
+            (
+                include_bytes!("../../../assets/controllers/autopilot-ev015-v1.json").as_slice(),
+                0.15,
+                0.0,
+            ),
+            (
+                include_bytes!("../../../assets/controllers/autopilot-quiet-ev015-v1.json")
+                    .as_slice(),
+                0.15,
+                0.0,
+            ),
+            (
+                include_bytes!("../../../assets/controllers/autopilot-cg-var4-v1.json").as_slice(),
+                0.2,
+                0.0004,
+            ),
+        ] {
+            let document = ControllerDocument::decode_json(bytes).unwrap();
+            let PitchControllerDocument::AnalyzerAutopilot { autopilot } = document.pitch else {
+                panic!("autopilot pitch template");
+            };
+            assert!(autopilot.protection.reversal_fdi.enabled);
+            assert_eq!(
+                autopilot.protection.reversal_fdi.evidence_floor_seconds,
+                evidence
+            );
+            assert_eq!(
+                autopilot.protection.reversal_fdi.min_demand_variance_rad2,
+                variance
+            );
+            assert_eq!(
+                autopilot.core_params().protection.reversal_fdi,
+                birdman_game_core::AnalyzerReversalFdi {
+                    enabled: true,
+                    evidence_floor_seconds: evidence,
+                    window_seconds: 2.7,
+                    phase_mode: autopilot.protection.reversal_fdi.phase_mode,
+                    hold_aware_jump: true,
+                    min_demand_variance_rad2: variance,
+                }
+            );
+        }
+        // Stage 56 plan-2 bundled forms: the stage55
+        // representatives with the detector gate values the
+        // template can express (distance ev02/window2.0, quiet
+        // q-ev015 exact ev015/window1.5/phase0, CG ticks8
+        // window1.8; all var4 floor, hold-aware jump). Existing
+        // 13 documents are preserved unchanged.
+        for (bytes, evidence, window, phase) in [
+            (
+                include_bytes!("../../../assets/controllers/autopilot-distance-win20lag01-v1.json")
+                    .as_slice(),
+                0.2,
+                2.0,
+                0,
+            ),
+            (
+                include_bytes!("../../../assets/controllers/autopilot-quiet-ev015-exact-v1.json")
+                    .as_slice(),
+                0.15,
+                1.5,
+                0,
+            ),
+            (
+                include_bytes!("../../../assets/controllers/autopilot-cg-ticks8-v1.json")
+                    .as_slice(),
+                0.2,
+                1.8,
+                0,
+            ),
+            // Stage 58 gateT2 plan-2 form: evidence 0.15 s,
+            // window 2.0 s; existing 16 documents preserved.
+            (
+                include_bytes!("../../../assets/controllers/autopilot-cg-gatet2-v1.json")
+                    .as_slice(),
+                0.15,
+                2.0,
+                0,
+            ),
+            // Stage 60 q-win16 plan-2 form: evidence 0.15 s,
+            // window 1.6 s; existing 17 documents preserved.
+            (
+                include_bytes!("../../../assets/controllers/autopilot-quiet-win16-v1.json")
+                    .as_slice(),
+                0.15,
+                1.6,
+                0,
+            ),
+        ] {
+            let document = ControllerDocument::decode_json(bytes).unwrap();
+            let PitchControllerDocument::AnalyzerAutopilot { autopilot } = document.pitch else {
+                panic!("autopilot pitch template");
+            };
+            assert_eq!(
+                autopilot.core_params().protection.reversal_fdi,
+                birdman_game_core::AnalyzerReversalFdi {
+                    enabled: true,
+                    evidence_floor_seconds: evidence,
+                    window_seconds: window,
+                    phase_mode: phase,
+                    hold_aware_jump: true,
+                    min_demand_variance_rad2: 0.0004,
+                }
+            );
+        }
+        // Every bundled description states tail-only control and
+        // pilot-operated centre of gravity.
+        for kind in BundledControllerKind::ALL {
+            assert!(
+                kind.description()
+                    .contains("尾翼のみ操作し、重心はパイロット操作"),
+                "{kind:?}: {}",
+                kind.description()
+            );
+        }
+        // Every bundled controller carries a positive measured
+        // benchmark distance for the selection screen.
+        assert_eq!(BundledControllerKind::ALL.len(), 20);
+        for kind in BundledControllerKind::ALL {
+            let (calm, typical) = kind.benchmark_distance_m();
+            assert!(calm > 0.0 && typical > 0.0, "{kind:?}: {calm} {typical}");
+        }
     }
 
     #[test]

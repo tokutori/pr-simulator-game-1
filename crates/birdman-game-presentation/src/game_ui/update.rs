@@ -278,7 +278,8 @@ pub fn update_game_ui(
                 next.technical_open = false;
                 next.result_tab = GameUiResultTab::Summary;
                 next.analysis_time_seconds = 0.0;
-                next.reference_toggles = [false; 9];
+                next.reference_toggles =
+                    [false; birdman_game_app::application::ReferenceController::COUNT];
                 next.pause_overlay = GameUiPauseOverlay::Menu;
             }
             effects.push(GameUiEffect::Session { command });

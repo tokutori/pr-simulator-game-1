@@ -76,14 +76,15 @@ pub use steady_glide::{SteadyGlideConditions, SteadyGlideError, SteadyGlideTrim}
 pub use tail_control::{
     AnalyzerAutopilotAlphaGuard, AnalyzerAutopilotFlare, AnalyzerAutopilotInnerLoop,
     AnalyzerAutopilotMemory, AnalyzerAutopilotOuterLoop, AnalyzerAutopilotParams,
-    AnalyzerAutopilotSchedule, AnalyzerAutopilotTrim, AnalyzerAutopilotTrimPoint,
-    AnalyzerAutopilotTrimTable, AnalyzerHeadingHoldParams, ControllerReference, PidConfig,
-    PidMemory, PilotPositionDemand, PitchController, TailActuatorLimits, TailActuatorUpdate,
-    TailAngleOfAttackGuard, TailControlCommands, TailControlError, TailControlObservation,
-    TailControlProfile, TailControlUpdate, TailControllerState, TailIncidenceRequest,
-    TailPilotIntent, TailPilotPositionCommand, TailPilotPositionIntent, TailPilotPositionMapping,
-    TailRateTarget, TrueStateTailObservation, YawController, advance_tail_actuators,
-    advance_tail_control, headwind_along_heading_mps,
+    AnalyzerAutopilotProtection, AnalyzerAutopilotSchedule, AnalyzerAutopilotTrim,
+    AnalyzerAutopilotTrimPoint, AnalyzerAutopilotTrimTable, AnalyzerHeadingHoldParams,
+    AnalyzerReversalFdi, ControllerReference, PidConfig, PidMemory, PilotPositionDemand,
+    PitchController, TailActuatorLimits, TailActuatorUpdate, TailAngleOfAttackGuard,
+    TailControlCommands, TailControlError, TailControlObservation, TailControlProfile,
+    TailControlUpdate, TailControllerState, TailIncidenceRequest, TailPilotIntent,
+    TailPilotPositionCommand, TailPilotPositionIntent, TailPilotPositionMapping, TailRateTarget,
+    TrueStateTailObservation, YawController, advance_tail_actuators, advance_tail_control,
+    headwind_along_heading_mps,
 };
 pub use tail_scenario::{
     TailFlightRunError, TailFlightRunOutcome, TailFlightScenario, TailFlightScenarioError,

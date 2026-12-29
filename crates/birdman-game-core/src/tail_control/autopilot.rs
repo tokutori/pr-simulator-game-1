@@ -8,7 +8,15 @@
 //!
 //! The observation feeding this template is the true simulated state
 //! (see `TrueStateTailObservation`); no sensor noise, bias, delay or
-//! estimator is modelled here.
+//! estimator is modelled here. The protection package (alpha guard,
+//! speed floor, elevator-reversal FDI) is JSON-selectable through
+//! `AnalyzerAutopilotProtection`: the default is the legacy
+//! true-state behaviour (guard and floor on, FDI off, because a
+//! reversal fault and sensor error do not exist in the bundled
+//! path), while a sensor-observation document can enable the FDI
+//! gate with the analyzer evidence-floor/window/phase parameters.
+//! The law moves only the tail surfaces in either configuration;
+//! the pilot position (centre of gravity) is always pilot-operated.
 
 use super::TailControlError;
 
@@ -182,6 +190,79 @@ pub struct AnalyzerAutopilotAlphaGuard {
     pub pitch_floor_launch_rad: f64,
 }
 
+/// Elevator-reversal fault detection (FDI) gate parameters, mirroring
+/// the analyzer detector gate vocabulary: evidence is only counted
+/// after `evidence_floor_seconds`, only inside `window_seconds`,
+/// `phase_mode` 2 additionally requires the pitch error and the
+/// elevator demand to agree in sign (phase consistency), and
+/// `hold_aware_jump` keeps accumulated evidence across demand holds
+/// instead of decaying it. Detection latches and flips the inner-loop
+/// demand sign around the trim feedforward. This is a template-level
+/// gate with the analyzer parameters, not the analyzer correlation
+/// detector itself; its in-game efficacy is unverified.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(verus_only, vstd::prelude::verus_verify)]
+pub struct AnalyzerReversalFdi {
+    /// Whether reversal detection runs at all.
+    pub enabled: bool,
+    /// Seconds after flight start before evidence counts.
+    pub evidence_floor_seconds: f64,
+    /// Seconds after flight start after which no new detection latches.
+    pub window_seconds: f64,
+    /// 0 = sign evidence only, 2 = phase-consistent evidence.
+    pub phase_mode: u8,
+    /// Keep evidence across small-demand holds instead of decaying it.
+    pub hold_aware_jump: bool,
+    /// Minimum inner-demand variance (rad^2, exponentially weighted)
+    /// required before evidence counts (analyzer var4 = 4e-4); zero
+    /// disables the variance floor, the legacy behaviour. A nearly
+    /// constant demand carries no reversal information, so the CG
+    /// damper lineage prices this floor against false detection.
+    pub min_demand_variance_rad2: f64,
+}
+
+impl AnalyzerReversalFdi {
+    /// Legacy true-state configuration: detection off.
+    pub const DISABLED: Self = Self {
+        enabled: false,
+        evidence_floor_seconds: 0.2,
+        window_seconds: 2.7,
+        phase_mode: 2,
+        hold_aware_jump: true,
+        min_demand_variance_rad2: 0.0,
+    };
+}
+
+/// JSON-selectable protection package of the analyzer autopilot.
+/// `LEGACY` is the established true-state behaviour and the document
+/// default when the protection block is omitted, so every existing
+/// controller document keeps its exact behaviour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(verus_only, vstd::prelude::verus_verify)]
+pub struct AnalyzerAutopilotProtection {
+    /// Apply the alpha-guard elevator floor.
+    pub alpha_guard_enabled: bool,
+    /// Apply the cruise-band speed-floor pitch-command reduction.
+    pub speed_floor_enabled: bool,
+    /// Elevator-reversal fault detection gate.
+    pub reversal_fdi: AnalyzerReversalFdi,
+}
+
+impl AnalyzerAutopilotProtection {
+    /// Established behaviour: guard and floor on, FDI off.
+    pub const LEGACY: Self = Self {
+        alpha_guard_enabled: true,
+        speed_floor_enabled: true,
+        reversal_fdi: AnalyzerReversalFdi::DISABLED,
+    };
+}
+
+impl Default for AnalyzerAutopilotProtection {
+    fn default() -> Self {
+        Self::LEGACY
+    }
+}
+
 /// Complete analyzer-autopilot parameter set, resolved from the controller
 /// document. Every value is document-owned; the aircraft-derived trim table
 /// is resolved separately into the controller reference.
@@ -200,6 +281,8 @@ pub struct AnalyzerAutopilotParams {
     pub flare: AnalyzerAutopilotFlare,
     /// Alpha-guard floor.
     pub alpha_guard: AnalyzerAutopilotAlphaGuard,
+    /// Selectable protection package; legacy by default.
+    pub protection: AnalyzerAutopilotProtection,
 }
 
 impl AnalyzerAutopilotParams {
@@ -261,6 +344,9 @@ impl AnalyzerAutopilotParams {
             self.alpha_guard.floor_cap_rad,
             self.alpha_guard.pitch_floor_rad,
             self.alpha_guard.pitch_floor_launch_rad,
+            self.protection.reversal_fdi.evidence_floor_seconds,
+            self.protection.reversal_fdi.window_seconds,
+            self.protection.reversal_fdi.min_demand_variance_rad2,
         ];
         if !values.into_iter().all(f64::is_finite) {
             return Err(TailControlError::NonFinite);
@@ -329,6 +415,12 @@ impl AnalyzerAutopilotParams {
             || !(-1.0..=core::f64::consts::FRAC_PI_2).contains(&self.alpha_guard.pitch_floor_rad)
             || !(-1.0..=core::f64::consts::FRAC_PI_2)
                 .contains(&self.alpha_guard.pitch_floor_launch_rad)
+            || self.protection.reversal_fdi.evidence_floor_seconds < 0.0
+            || self.protection.reversal_fdi.window_seconds <= 0.0
+            || self.protection.reversal_fdi.evidence_floor_seconds
+                >= self.protection.reversal_fdi.window_seconds
+            || self.protection.reversal_fdi.phase_mode > 2
+            || self.protection.reversal_fdi.min_demand_variance_rad2 < 0.0
         {
             return Err(TailControlError::InvalidController);
         }
@@ -538,6 +630,13 @@ pub struct AnalyzerAutopilotMemory {
     previous_energy_height_m: Option<f64>,
     energy_rate_mps: f64,
     maccready_excess_mps: f64,
+    fdi_evidence_seconds: f64,
+    fdi_detected: bool,
+    fdi_previous_pitch_rate_rad_per_second: Option<f64>,
+    fdi_filtered_pitch_accel_rad_per_second2: f64,
+    fdi_demand_mean_rad: f64,
+    fdi_demand_variance_rad2: f64,
+    fdi_demand_initialized: bool,
 }
 
 impl Default for AnalyzerAutopilotMemory {
@@ -567,11 +666,23 @@ impl AnalyzerAutopilotMemory {
         previous_energy_height_m: None,
         energy_rate_mps: 0.0,
         maccready_excess_mps: 0.0,
+        fdi_evidence_seconds: 0.0,
+        fdi_detected: false,
+        fdi_previous_pitch_rate_rad_per_second: None,
+        fdi_filtered_pitch_accel_rad_per_second2: 0.0,
+        fdi_demand_mean_rad: 0.0,
+        fdi_demand_variance_rad2: 0.0,
+        fdi_demand_initialized: false,
     };
 
     /// Previous elevator command held by the internal command slew limit.
     pub const fn previous_elevator_rad(self) -> f64 {
         self.previous_elevator_rad
+    }
+
+    /// Whether the reversal FDI has latched a detection.
+    pub const fn reversal_detected(self) -> bool {
+        self.fdi_detected
     }
 
     fn in_flare(self) -> bool {
@@ -762,7 +873,10 @@ pub(super) fn evaluate_analyzer_autopilot(
             * params.outer.sink_pitch_gain_rad_per_mps
             * (input.sink_mps - sink_command_mps);
     }
-    if !in_flare && input.airspeed_mps < params.outer.speed_floor_mps {
+    if params.protection.speed_floor_enabled
+        && !in_flare
+        && input.airspeed_mps < params.outer.speed_floor_mps
+    {
         pitch_command_raw -= params.outer.speed_floor_gain_rad_per_mps
             * (params.outer.speed_floor_mps - input.airspeed_mps);
     }
@@ -865,6 +979,53 @@ pub(super) fn evaluate_analyzer_autopilot(
     };
     let mut elevator_rad = feedforward_rad + next.trim_integral_rad + inner_rad;
 
+    // Reversal FDI (sensor configuration only; disabled in the legacy
+    // true-state package). Positive elevator incidence is nose-down,
+    // so a healthy plant answers a demand with pitch acceleration of
+    // the opposite sign; sustained same-sign response inside the
+    // evidence window latches a reversal and flips the inner demand
+    // around the trim feedforward. Evidence decays on contrary
+    // response, and across small-demand holds only when the
+    // hold-aware jump allowance is off.
+    let fdi = params.protection.reversal_fdi;
+    if fdi.enabled && !next.fdi_detected {
+        if let Some(previous_q) = next.fdi_previous_pitch_rate_rad_per_second {
+            let raw_q_dot = (input.pitch_rate_rad_per_second - previous_q) / dt_seconds;
+            next.fdi_filtered_pitch_accel_rad_per_second2 += dt_seconds / (0.1 + dt_seconds)
+                * (raw_q_dot - next.fdi_filtered_pitch_accel_rad_per_second2);
+        }
+        let in_window = next.elapsed_seconds >= fdi.evidence_floor_seconds
+            && next.elapsed_seconds <= fdi.window_seconds;
+        let phase_consistent =
+            fdi.phase_mode < 2 || (input.pitch_rad - pitch_command).signum() == inner_rad.signum();
+        // Exponentially weighted demand variance (tau 0.5 s): the
+        // var4 floor keeps a nearly constant damper demand from
+        // accumulating reversal evidence it cannot support.
+        if !next.fdi_demand_initialized {
+            next.fdi_demand_mean_rad = inner_rad;
+            next.fdi_demand_initialized = true;
+        }
+        let demand_weight = dt_seconds / (0.5 + dt_seconds);
+        let demand_delta = inner_rad - next.fdi_demand_mean_rad;
+        next.fdi_demand_mean_rad += demand_weight * demand_delta;
+        next.fdi_demand_variance_rad2 += demand_weight
+            * (demand_delta * (inner_rad - next.fdi_demand_mean_rad)
+                - next.fdi_demand_variance_rad2);
+        let reversed_response = inner_rad * next.fdi_filtered_pitch_accel_rad_per_second2 > 2.0e-4;
+        let variance_ok = next.fdi_demand_variance_rad2 >= fdi.min_demand_variance_rad2;
+        if in_window && phase_consistent && reversed_response && variance_ok {
+            next.fdi_evidence_seconds += dt_seconds;
+        } else if inner_rad.abs() > 0.01 || !fdi.hold_aware_jump {
+            next.fdi_evidence_seconds = (next.fdi_evidence_seconds - dt_seconds).max(0.0);
+        }
+        if next.fdi_evidence_seconds >= 0.25 {
+            next.fdi_detected = true;
+        }
+    }
+    next.fdi_previous_pitch_rate_rad_per_second = Some(input.pitch_rate_rad_per_second);
+    if next.fdi_detected {
+        elevator_rad = feedforward_rad + next.trim_integral_rad - inner_rad;
+    }
     let alpha_rad = input.alpha_rad.unwrap_or_else(|| {
         let horizontal = libm::sqrt(
             (input.airspeed_mps * input.airspeed_mps - input.sink_mps * input.sink_mps).max(0.0),
@@ -897,7 +1058,9 @@ pub(super) fn evaluate_analyzer_autopilot(
         guard_floor_rad = -params.inner.elevator_limit_rad
             + weight * (guard_floor_rad + params.inner.elevator_limit_rad);
     }
-    elevator_rad = elevator_rad.max(guard_floor_rad);
+    if params.protection.alpha_guard_enabled && !next.fdi_detected {
+        elevator_rad = elevator_rad.max(guard_floor_rad);
+    }
     next.elevator_saturated_high = elevator_rad >= params.inner.elevator_limit_rad;
     next.elevator_saturated_low = elevator_rad <= -params.inner.elevator_limit_rad;
     elevator_rad = elevator_rad.clamp(
@@ -1018,6 +1181,7 @@ mod tests {
                 pitch_floor_rad: -1.0,
                 pitch_floor_launch_rad: -1.0,
             },
+            protection: AnalyzerAutopilotProtection::LEGACY,
         }
     }
 
@@ -1317,5 +1481,132 @@ mod tests {
         }
         let reference = memory.flare_reference_altitude_m.unwrap();
         assert!(reference < 3.1, "{reference}");
+    }
+
+    #[test]
+    fn protection_switches_disable_guard_and_speed_floor() {
+        // Alpha guard off: the floor no longer unloads beyond the
+        // threshold. Speed floor off: a slow cruise input keeps the
+        // pitch command the floor would have reduced. Legacy
+        // protection is the default in slew010_params.
+        let mut params = slew010_params();
+        params.inner.command_slew_rad_per_second = 100.0;
+        let mut input = cruise_input(0.0);
+        input.alpha_rad = Some(0.30);
+        let (guarded, _) = evaluate_analyzer_autopilot(
+            params,
+            trim_table(),
+            AnalyzerAutopilotMemory::INITIAL,
+            input,
+            0.01,
+        );
+        params.protection.alpha_guard_enabled = false;
+        let (unguarded, _) = evaluate_analyzer_autopilot(
+            params,
+            trim_table(),
+            AnalyzerAutopilotMemory::INITIAL,
+            input,
+            0.01,
+        );
+        assert_eq!(guarded, 0.19);
+        assert!(unguarded < guarded, "{unguarded} vs {guarded}");
+
+        let mut slow = cruise_input(0.0);
+        slow.airspeed_mps = 7.5;
+        let run = |speed_floor_enabled: bool| {
+            let mut params = slew010_params();
+            params.inner.command_slew_rad_per_second = 100.0;
+            params.protection.speed_floor_enabled = speed_floor_enabled;
+            let mut memory = AnalyzerAutopilotMemory::INITIAL;
+            let mut elevator = 0.0;
+            for _ in 0..200 {
+                let (value, next) =
+                    evaluate_analyzer_autopilot(params, trim_table(), memory, slow, 0.01);
+                elevator = value;
+                memory = next;
+            }
+            elevator
+        };
+        assert!(run(true) != run(false));
+    }
+
+    #[test]
+    fn reversal_fdi_latches_only_when_enabled_and_after_evidence_floor() {
+        // Synthetic reversed response: pitch held above command
+        // (positive inner demand) while pitch rate keeps rising
+        // (same-sign pitch acceleration). With the FDI enabled at
+        // the ev02 gate the detection latches inside the window and
+        // flips the demand; disabled, nothing latches; with an
+        // evidence floor beyond the run, nothing latches either.
+        let run = |fdi: AnalyzerReversalFdi, steps: usize| {
+            let mut params = slew010_params();
+            params.inner.command_slew_rad_per_second = 100.0;
+            params.protection.reversal_fdi = fdi;
+            let mut memory = AnalyzerAutopilotMemory::INITIAL;
+            let mut elevator = 0.0;
+            for step in 0..steps {
+                let mut input = cruise_input(0.0);
+                input.pitch_rad = 0.30;
+                input.pitch_rate_rad_per_second = 0.02 * f64::from(step as u32) * 0.01 * 50.0;
+                let (value, next) =
+                    evaluate_analyzer_autopilot(params, trim_table(), memory, input, 0.01);
+                elevator = value;
+                memory = next;
+            }
+            (elevator, memory)
+        };
+        let enabled = AnalyzerReversalFdi {
+            enabled: true,
+            ..AnalyzerReversalFdi::DISABLED
+        };
+        let (flipped, memory) = run(enabled, 200);
+        assert!(memory.reversal_detected());
+        let (plain, memory) = run(AnalyzerReversalFdi::DISABLED, 200);
+        assert!(!memory.reversal_detected());
+        assert!(flipped < plain, "{flipped} vs {plain}");
+        let late_floor = AnalyzerReversalFdi {
+            evidence_floor_seconds: 5.0,
+            window_seconds: 8.0,
+            ..enabled
+        };
+        let (_, memory) = run(late_floor, 200);
+        assert!(!memory.reversal_detected());
+        // A demand-variance floor above the demand's actual
+        // variance (the var4 mechanism) blocks the latch: a
+        // nearly constant demand cannot support detection.
+        let variance_floor = AnalyzerReversalFdi {
+            min_demand_variance_rad2: 1.0,
+            ..enabled
+        };
+        let (_, memory) = run(variance_floor, 200);
+        assert!(!memory.reversal_detected());
+        // Healthy response (pitch rate falling under positive
+        // demand) never latches.
+        let mut params = slew010_params();
+        params.inner.command_slew_rad_per_second = 100.0;
+        params.protection.reversal_fdi = enabled;
+        let mut memory = AnalyzerAutopilotMemory::INITIAL;
+        for step in 0..200 {
+            let mut input = cruise_input(0.0);
+            input.pitch_rad = 0.30;
+            input.pitch_rate_rad_per_second = 1.0 - 0.01 * f64::from(step);
+            let (_, next) = evaluate_analyzer_autopilot(params, trim_table(), memory, input, 0.01);
+            memory = next;
+        }
+        assert!(!memory.reversal_detected());
+    }
+
+    #[test]
+    fn protection_validation_rejects_bad_fdi_gate() {
+        let mut params = slew010_params();
+        assert!(params.validate().is_ok());
+        params.protection.reversal_fdi.evidence_floor_seconds = 3.0;
+        assert!(params.validate().is_err());
+        params.protection.reversal_fdi.evidence_floor_seconds = 0.2;
+        params.protection.reversal_fdi.phase_mode = 3;
+        assert!(params.validate().is_err());
+        params.protection.reversal_fdi.phase_mode = 2;
+        params.protection.reversal_fdi.min_demand_variance_rad2 = -1.0e-4;
+        assert!(params.validate().is_err());
     }
 }
